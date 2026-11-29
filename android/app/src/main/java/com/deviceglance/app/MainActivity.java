@@ -99,6 +99,8 @@ public final class MainActivity extends Activity {
     }
 
     private static final class DeviceGlanceBridge {
+        private static final int INVALID_WIFI_RSSI = -127;
+
         private final Activity activity;
         private final WebView webView;
 
@@ -311,8 +313,8 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public String getWifiSignalStrength() {
             WifiInfo info = activeWifiInfo();
-            int rssi = info == null ? WifiInfo.INVALID_RSSI : info.getRssi();
-            return rssi == WifiInfo.INVALID_RSSI ? "Unavailable" : rssi + " dBm";
+            int rssi = info == null ? INVALID_WIFI_RSSI : info.getRssi();
+            return rssi == INVALID_WIFI_RSSI ? "Unavailable" : rssi + " dBm";
         }
 
         @JavascriptInterface
