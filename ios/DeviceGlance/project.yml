@@ -1,0 +1,34 @@
+name: DeviceGlance
+options:
+  bundleIdPrefix: com.deviceglance
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  DeviceGlance:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources/Web
+        type: folder
+        buildPhase: resources
+      - path: Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.deviceglance.ios
+        INFOPLIST_KEY_CFBundleDisplayName: DeviceGlance
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  DeviceGlance:
+    build:
+      targets:
+        DeviceGlance: all
+    run:
+      config: Debug

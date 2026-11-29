@@ -1,0 +1,41 @@
+plugins {
+    id "com.android.application"
+}
+
+def webRoot = rootProject.projectDir.parentFile
+def generatedWebAssets = layout.buildDirectory.dir("generated/deviceglanceAssets")
+
+android {
+    namespace "com.deviceglance.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.deviceglance.app"
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+
+    sourceSets {
+        main {
+            assets.srcDir(generatedWebAssets)
+        }
+    }
+}
+
+tasks.register("copyDeviceGlanceWebAssets", Copy) {
+    from(webRoot) {
+        include "index.html"
+        include "styles.css"
+        include "app.js"
+        include "manifest.webmanifest"
+        include "service-worker.js"
+        include "icons/**"
+    }
+    into(generatedWebAssets)
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("copyDeviceGlanceWebAssets")
+}

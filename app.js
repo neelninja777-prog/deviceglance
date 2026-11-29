@@ -1,0 +1,709 @@
+"use strict";
+
+const installButton = document.querySelector("#install-button");
+const installGuide = document.querySelector("#install-guide");
+const installTitle = document.querySelector("#guide-title");
+const installSteps = document.querySelector("#guide-steps");
+const appInstallLink = document.querySelector("#app-install-link");
+const copyStatus = document.querySelector("#copy-status");
+const dnsTestButton = document.querySelector("#dns-test-button");
+const dnsTestStatus = document.querySelector("#dns-test-status");
+const specModelInput = document.querySelector("#spec-model-input");
+const specLookupButton = document.querySelector("#spec-search-button");
+const specLookupResult = document.querySelector("#spec-lookup-result");
+const sessionStartedAt = performance.now();
+let installPrompt = null;
+let batteryManager = null;
+let batteryPromise = null;
+let batteryListenersAttached = false;
+let networkListenersAttached = false;
+
+function setValue(id, value, detail) {
+  const valueElement = document.querySelector(`#${id}-value`);
+  if (valueElement) {
+    valueElement.textContent = value;
+  }
+  if (detail) {
+    const detailElement = document.querySelector(`#${id}-detail`);
+    if (detailElement) {
+      detailElement.textContent = detail;
+    }
+  }
+}
+
+function setText(id, value) {
+  const element = document.getElementById(id);
+  if (element) {
+    element.textContent = value;
+  }
+}
+
+function platformInfo() {
+  const userAgent = navigator.userAgent;
+  const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  if (/iPhone|iPad|iPod/i.test(userAgent) || (platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+    return "iOS";
+  }
+  if (/Android/i.test(userAgent) || /Android/i.test(platform)) {
+    return "Android";
+  }
+  if (/Windows/i.test(platform) || /Windows/i.test(userAgent)) {
+    return "Windows";
+  }
+  if (/Mac/i.test(platform) || /Mac OS/i.test(userAgent)) {
+    return "macOS";
+  }
+  if (/Linux/i.test(platform) || /Linux/i.test(userAgent)) {
+    return "Linux";
+  }
+  return platform || "Unknown";
+}
+
+function browserInfo() {
+  const brands = navigator.userAgentData?.brands?.filter(
+    (brand) => !/not.?a.?brand/i.test(brand.brand),
+  );
+  if (brands?.length) {
+    return brands.map((brand) => `${brand.brand} ${brand.version}`).join(", ");
+  }
+
+  const agent = navigator.userAgent;
+  const patterns = [
+    ["Microsoft Edge", /Edg(?:A|iOS)?\/([\d.]+)/],
+    ["Opera", /(?:OPR|Opera)\/([\d.]+)/],
+    ["Google Chrome", /(?:Chrome|CriOS)\/([\d.]+)/],
+    ["Firefox", /(?:Firefox|FxiOS)\/([\d.]+)/],
+    ["Safari", /Version\/([\d.]+).*Safari/],
+  ];
+  for (const [name, pattern] of patterns) {
+    const match = agent.match(pattern);
+    if (match) {
+      return `${name} ${match[1]}`;
+    }
+  }
+  return "Browser version not shared";
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) {
+    return "Not available";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = bytes;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  return `${amount.toFixed(unit > 0 ? 1 : 0)} ${units[unit]}`;
+}
+
+function showInstallGuide() {
+  const platform = platformInfo();
+  const stepsByPlatform = {
+    iOS: [
+      "Open this page in Safari; installation may not work in an in-app browser.",
+      "Tap Share, choose “Add to Home Screen”, then tap Add.",
+    ],
+    Android: [
+      "In Chrome, tap the three-dot menu.",
+      "Choose “Install app” or “Add to Home screen”, then confirm.",
+    ],
+    macOS: [
+      "In Safari, choose File → Add to Dock. In Chrome or Edge, use the install icon or browser menu.",
+      "Confirm to add DeviceGlance to your Dock or Applications.",
+    ],
+    Windows: [
+      "In Chrome or Edge, select the install icon in the address bar or open the browser menu.",
+      "Choose “Install DeviceGlance” and confirm.",
+    ],
+    Linux: [
+      "In Chrome or Edge, open the browser menu.",
+      "Choose “Install page as app” or “Install DeviceGlance”, then confirm.",
+    ],
+  };
+  const steps = stepsByPlatform[platform] || [
+    "Open this page in a browser that supports Progressive Web Apps.",
+    "Use the browser menu’s Install app or Add to Home Screen option, if available.",
+  ];
+
+  installTitle.textContent = `Install on ${platform}`;
+  installSteps.replaceChildren(
+    ...steps.map((step) => {
+      const item = document.createElement("li");
+      item.textContent = step;
+      return item;
+    }),
+  );
+  installGuide.hidden = false;
+  installGuide.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function setAppInstallLink() {
+  const appUrl = new URL(window.location.href);
+  appUrl.search = "";
+  appUrl.hash = "";
+  appInstallLink.href = appUrl.href;
+  appInstallLink.textContent = appUrl.href;
+}
+
+async function copyAppInstallLink() {
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error("Clipboard access is unavailable in this browser.");
+    }
+    await navigator.clipboard.writeText(appInstallLink.href);
+    copyStatus.textContent = "Link copied.";
+  } catch {
+    copyStatus.textContent = "Copy unavailable. Select the link above and copy it.";
+  }
+}
+
+function setupInstallButton() {
+  if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) {
+    installButton.textContent = "Installed";
+    installButton.disabled = true;
+    return;
+  }
+
+  installButton.addEventListener("click", async () => {
+    if (!installPrompt) {
+      showInstallGuide();
+      return;
+    }
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    installButton.hidden = true;
+  });
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+  });
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    installButton.textContent = "Installed";
+    installButton.disabled = true;
+  });
+}
+
+async function showDeviceModel() {
+  const nativeBridge = window.DeviceGlanceNative;
+  const nativeName = nativeBridge?.getDeviceName?.() || "";
+  const nativeArchitecture = nativeBridge?.getArchitecture?.() || "";
+  const nativeOsVersion = nativeBridge?.getOsVersion?.() || "";
+  if (!navigator.userAgentData?.getHighEntropyValues) {
+    setValue("model", nativeName || "Not shared by browser");
+    setValue(
+      "architecture",
+      nativeArchitecture || "Not shared",
+      nativeArchitecture ? "Reported by the native app" : "Browser keeps processor details private",
+    );
+    setValue("os-version", nativeOsVersion || "Not shared");
+    if (nativeName) specModelInput.value = nativeName;
+    showDeviceIdentity(nativeName);
+    return;
+  }
+
+  try {
+    const info = await navigator.userAgentData.getHighEntropyValues([
+      "architecture",
+      "bitness",
+      "model",
+      "platformVersion",
+    ]);
+    const model = nativeName || info.model || "";
+    if (model) specModelInput.value = model;
+    setValue("model", model || "Not shared by browser");
+    showDeviceIdentity(model);
+    const arch = nativeArchitecture || (info.architecture
+      ? `${info.architecture}${info.bitness ? ` · ${info.bitness}-bit` : ""}`
+      : "");
+    setValue(
+      "architecture",
+      arch || "Not shared",
+      nativeArchitecture ? "Reported by the native app" : info.architecture ? "Reported by your browser" : "Browser keeps processor details private",
+    );
+    setValue("os-version", nativeOsVersion || info.platformVersion || "Not shared");
+  } catch {
+    setValue("model", nativeName || "Not shared by browser");
+    setValue(
+      "architecture",
+      nativeArchitecture || "Not shared",
+      nativeArchitecture ? "Reported by the native app" : "Browser keeps processor details private",
+    );
+    setValue("os-version", nativeOsVersion || "Not shared");
+    if (nativeName) specModelInput.value = nativeName;
+    showDeviceIdentity(nativeName);
+  }
+}
+
+function showMacBookNeoSpecs(model) {
+  const heading = document.createElement("strong");
+  heading.textContent = "Apple-published MacBook Neo family specifications";
+  const specs = document.createElement("ul");
+  for (const detail of [
+    "13.0-inch display, 2408 × 1506 native resolution, 500 nits",
+    "Apple A18 Pro: 6-core CPU and 5-core GPU",
+    "8 GB unified memory; 256 GB or 512 GB storage configurations",
+    "Wi-Fi 6E",
+    "Published battery estimates: up to 16 hours video streaming or 11 hours wireless web",
+  ]) {
+    const item = document.createElement("li");
+    item.textContent = detail;
+    specs.append(item);
+  }
+  const note = document.createElement("p");
+  note.textContent = "These are model-family specifications, not live readings. Storage configuration and current battery/runtime still need to be read from macOS.";
+  const source = document.createElement("a");
+  source.href = "https://www.apple.com/macbook-neo/specs/";
+  source.target = "_blank";
+  source.rel = "noopener noreferrer";
+  source.textContent = "Source: Apple technical specifications";
+  specLookupResult.replaceChildren(heading, specs, note, source);
+}
+
+function lookupManufacturerSpecs() {
+  const model = specModelInput.value.trim();
+  if (!model) {
+    specModelInput.focus();
+    specLookupResult.textContent = "Enter the device model or model number first.";
+    return;
+  }
+  if (/macbook\s+neo/i.test(model)) {
+    showMacBookNeoSpecs(model);
+    return;
+  }
+
+  const query = `${model} official manufacturer technical specifications`;
+  const searchUrl = new URL("https://www.google.com/search");
+  searchUrl.searchParams.set("q", query);
+  const link = document.createElement("a");
+  link.href = searchUrl.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Open manufacturer-spec search";
+  const notice = document.createElement("p");
+  notice.textContent = "Search results come from Google; verify specifications on the device maker’s own site.";
+  specLookupResult.replaceChildren(notice, link);
+}
+
+function showDeviceIdentity(model) {
+  const platform = platformInfo();
+  const isMobile = platform === "Android" || platform === "iOS";
+  const genericNames = {
+    Android: "Android device",
+    iOS: "Apple mobile device",
+    Linux: "Linux device",
+    macOS: "Mac computer",
+    Windows: "Windows PC",
+  };
+  const modelSource = window.DeviceGlanceNative?.getDeviceName
+    ? "the native app"
+    : "your browser";
+  setText("device-name", model || genericNames[platform] || `${platform} device`);
+  setText(
+    "device-name-detail",
+    model ? `Model reported by ${modelSource}` : "Exact model hidden by browser privacy",
+  );
+  const laptopArt = document.getElementById("device-laptop-art");
+  const phoneArt = document.getElementById("device-phone-art");
+  if (laptopArt && phoneArt) {
+    laptopArt.style.display = isMobile ? "none" : "";
+    phoneArt.style.display = isMobile ? "" : "none";
+  }
+}
+
+function showNetwork() {
+  const connection =
+    navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  const nativeBridge = window.DeviceGlanceNative;
+  const wifiPrivateIp = nativeBridge?.getWifiPrivateIPAddress?.();
+  setValue("wifi-ip", wifiPrivateIp || "Hidden by browser privacy");
+  setValue("wifi-interface", nativeBridge?.getWifiInterfaceName?.() || "Not exposed by browser");
+  setValue("wifi-gateway", nativeBridge?.getWifiGatewayAddress?.() || "Not exposed by browser");
+  setValue("wifi-dns", nativeBridge?.getWifiDnsServers?.() || "Not exposed by browser");
+  setValue("wifi-link-speed", nativeBridge?.getWifiLinkSpeed?.() || "Not exposed by browser");
+  setValue("wifi-frequency", nativeBridge?.getWifiFrequency?.() || "Not exposed by browser");
+  setValue("wifi-signal", nativeBridge?.getWifiSignalStrength?.() || "Not exposed by browser");
+  const refresh = () => {
+    const online = navigator.onLine;
+    setValue("online", online ? "Online" : "Offline");
+    setValue("network", online ? "Connected" : "Offline");
+
+    if (!connection) {
+      setValue("connection-type", "Not shared");
+      setValue("downlink", "Not shared");
+      setValue("save-data", "Not shared");
+      setValue("rtt", "Not shared");
+      setValue("network", online ? "Online" : "Offline", "Connection details are not shared by this browser");
+      return;
+    }
+
+    const type = connection.effectiveType || connection.type || "Connected";
+    const downlink = Number.isFinite(connection.downlink)
+      ? `${connection.downlink} Mb/s (estimate)`
+      : "Not shared";
+    const status = `${navigator.onLine ? type : "Offline"}${Number.isFinite(connection.downlink) ? ` · ${connection.downlink} Mb/s` : ""}`;
+    setValue("network", status, "Connection hints provided by browser");
+    setValue("connection-type", connection.type || connection.effectiveType || "Not shared");
+    setValue("downlink", downlink);
+    setValue("save-data", typeof connection.saveData === "boolean" ? (connection.saveData ? "On" : "Off") : "Not shared");
+    setValue("rtt", Number.isFinite(connection.rtt) ? `${connection.rtt} ms (estimate)` : "Not shared");
+  };
+
+  if (!networkListenersAttached) {
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    connection?.addEventListener?.("change", refresh);
+    networkListenersAttached = true;
+  }
+  refresh();
+}
+
+function showNativeBattery() {
+  const nativeBatteryLevel = window.DeviceGlanceNative?.getBatteryLevel?.();
+  if (!nativeBatteryLevel) {
+    return false;
+  }
+  const charging = window.DeviceGlanceNative?.isBatteryCharging?.();
+  setValue("battery", `${nativeBatteryLevel}%`, charging ? "Charging" : "On battery");
+  return true;
+}
+
+async function showBattery() {
+  if (!navigator.getBattery) {
+    if (showNativeBattery()) {
+      return;
+    }
+    setValue("battery", "Not available", "Battery information is restricted by this browser");
+    return;
+  }
+
+  try {
+    batteryPromise ||= navigator.getBattery();
+    batteryManager = await batteryPromise;
+    const update = () => {
+      setValue(
+        "battery",
+        `${Math.round(batteryManager.level * 100)}%`,
+        batteryManager.charging ? "Charging" : "On battery",
+      );
+    };
+    update();
+    if (!batteryListenersAttached) {
+      batteryManager.addEventListener("levelchange", update);
+      batteryManager.addEventListener("chargingchange", update);
+      batteryListenersAttached = true;
+    }
+  } catch {
+    if (!showNativeBattery()) {
+      setValue("battery", "Not shared", "Browser blocked battery information");
+    }
+  }
+}
+
+async function showStorage() {
+  const nativeBridge = window.DeviceGlanceNative;
+  const nativeStorage = nativeBridge?.getSystemStorage?.();
+  if (nativeStorage) {
+    setValue("system-storage", nativeStorage);
+  }
+  if (!navigator.storage?.estimate) {
+    setValue("storage-used", "Not available");
+    setValue("storage-quota", "Not available");
+    return;
+  }
+  try {
+    const estimate = await navigator.storage.estimate();
+    setValue("storage-used", formatBytes(estimate.usage));
+    setValue("storage-quota", formatBytes(estimate.quota));
+  } catch {
+    setValue("storage-used", "Not shared");
+    setValue("storage-quota", "Not shared");
+  }
+}
+
+async function showOfflineState() {
+  if (!("serviceWorker" in navigator)) {
+    setValue("offline", "Not supported by browser");
+    return;
+  }
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    setValue("offline", registrations.length ? "App shell cached" : "Not installed yet");
+  } catch {
+    setValue("offline", "Status unavailable");
+  }
+}
+
+function showNativeRuntime() {
+  const nativeBridge = window.DeviceGlanceNative;
+  const uptime = nativeBridge?.getUptime?.();
+  const processes = nativeBridge?.getRunningProcessCount?.();
+  if (uptime) {
+    setValue("uptime", uptime);
+  }
+
+  function completeDnsTest(result) {
+    dnsTestStatus.textContent = result;
+    dnsTestButton.disabled = false;
+    dnsTestButton.textContent = "Test DNS again";
+  }
+
+  window.deviceGlanceDnsResult = completeDnsTest;
+
+  async function runDnsTest() {
+    dnsTestButton.disabled = true;
+    dnsTestButton.textContent = "Testing…";
+    dnsTestStatus.textContent = "Checking whether example.com resolves…";
+
+    if (typeof window.DeviceGlanceNative?.checkDns === "function") {
+      window.DeviceGlanceNative.checkDns();
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      await fetch("https://example.com/", {
+        mode: "no-cors",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      completeDnsTest("DNS and HTTPS connection to example.com succeeded.");
+    } catch {
+      completeDnsTest(
+        "No response. DNS, internet access, VPN, or firewall may be blocking the test. See DNS fixes below.",
+      );
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+  if (processes) {
+    setValue("processes", processes);
+  }
+}
+
+function showDisplayAndHardware() {
+  const screen = window.screen;
+  const pixelRatio = window.devicePixelRatio || 1;
+  const nativeBridge = window.DeviceGlanceNative;
+  const nativePixels = nativeBridge?.getNativePixelResolution?.();
+  const nativeRefresh = nativeBridge?.getRefreshRate?.();
+  const nativeScreenType = nativeBridge?.getScreenType?.();
+  const nativeBrightness = nativeBridge?.getPeakBrightnessNits?.();
+  const orientation = screen.orientation?.type || "Not shared";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const memory = navigator.deviceMemory;
+  const nativeMemory = nativeBridge?.getDeviceMemory?.() || "";
+  const nativeMemoryUsed = nativeBridge?.getUsedDeviceMemory?.() || "";
+  const nativeMemoryAvailable = nativeBridge?.getAvailableDeviceMemory?.() || "";
+  const threads = nativeBridge?.getLogicalCPUCount?.() || navigator.hardwareConcurrency;
+  const touchPoints = navigator.maxTouchPoints;
+
+  setValue("threads", threads ? String(threads) : "Not shared");
+  setValue(
+    "threads-detail",
+    threads
+      ? nativeBridge?.getLogicalCPUCount?.()
+        ? "Logical processors reported by the native app"
+        : "Logical processors reported to this page"
+      : "Processor count is not exposed",
+  );
+  setText("threads-detail-value", threads ? String(threads) : "Not shared");
+  const memoryValue = nativeMemory || (memory ? `≈ ${memory} GB` : "");
+  const memoryDetail = nativeMemory
+    ? "Reported by the native app"
+    : memory
+      ? "Approximate browser-provided estimate"
+      : "This browser does not expose device RAM";
+  setValue("memory", memoryValue || "Not shared");
+  setValue("memory-detail", memoryDetail);
+  setText("memory-detail-value", memoryValue || "Not shared");
+  setValue("memory-used", nativeMemoryUsed || "Not exposed by browser");
+  setValue("memory-available", nativeMemoryAvailable || "Not exposed by browser");
+  setValue("touch", touchPoints ? `${touchPoints} touch point${touchPoints === 1 ? "" : "s"}` : "No touch reported");
+  setValue("screen", `${screen.width} × ${screen.height} CSS px`);
+  setValue(
+    "native-pixels",
+    nativePixels ||
+      `${Math.round(screen.width * pixelRatio)} × ${Math.round(screen.height * pixelRatio)} px (estimated)`,
+  );
+  setValue("available-screen", `${screen.availWidth} × ${screen.availHeight} CSS px`);
+  setValue("display", `${window.innerWidth} × ${window.innerHeight} px`);
+  setValue("pixel-ratio", `${pixelRatio}×`);
+  setValue("color-depth", `${screen.colorDepth}-bit`);
+  setValue("orientation", orientation.replace("-", " "));
+  setValue("motion", reducedMotion ? "Preferred" : "No preference");
+  setValue("screen-type", nativeScreenType || "Not exposed by browser");
+  setValue("brightness", nativeBrightness || "Not exposed by browser");
+  setValue("response-time", "Not exposed by browser");
+  if (nativeRefresh) {
+    setValue("refresh", nativeRefresh);
+    const refreshRate = Number.parseFloat(nativeRefresh);
+    setValue(
+      "frame-interval",
+      Number.isFinite(refreshRate) && refreshRate > 0
+        ? `${(1000 / refreshRate).toFixed(2)} ms (from display mode)`
+        : "Display refresh rate unavailable",
+    );
+  } else {
+    measureFrameCadence();
+  }
+}
+
+function measureFrameCadence() {
+  const intervals = [];
+  let firstFrame;
+  let previousFrame;
+
+  const capture = (timestamp) => {
+    if (firstFrame === undefined) {
+      firstFrame = timestamp;
+    } else {
+      intervals.push(timestamp - previousFrame);
+    }
+    previousFrame = timestamp;
+
+    if (timestamp - firstFrame < 1200) {
+      requestAnimationFrame(capture);
+      return;
+    }
+
+    intervals.sort((left, right) => left - right);
+    const median = intervals[Math.floor(intervals.length / 2)];
+    if (!Number.isFinite(median) || median <= 0) {
+      setValue("refresh", "Unavailable");
+      setValue("frame-interval", "Unavailable");
+      return;
+    }
+    setValue("refresh", `${(1000 / median).toFixed(1)} Hz (observed)`);
+    setValue("frame-interval", `${median.toFixed(2)} ms (observed)`);
+  };
+
+  setValue("refresh", "Measuring…");
+  setValue("frame-interval", "Measuring…");
+  requestAnimationFrame(capture);
+}
+
+function showSystemInfo() {
+  const platform = platformInfo();
+  document.querySelector("#live-platform").textContent = `· ${platform.toUpperCase()}`;
+  setValue("platform", platform);
+  setValue("system", platform);
+  setValue("browser", browserInfo());
+  setValue("language", navigator.languages?.join(", ") || navigator.language || "Not shared");
+  setValue("timezone", Intl.DateTimeFormat().resolvedOptions().timeZone || "Not shared");
+  setValue("cookies", navigator.cookieEnabled ? "Enabled" : "Disabled");
+  setValue("secure", window.isSecureContext ? "Secure context" : "Not secure");
+}
+
+function showLoadTime() {
+  const navigation = performance.getEntriesByType("navigation")[0];
+  if (!navigation) {
+    setValue("startup", "Not available");
+    return;
+  }
+  if (!navigation.loadEventEnd) {
+    setValue("startup", "Measuring…");
+    window.addEventListener("load", () => window.setTimeout(showLoadTime, 0), { once: true });
+    return;
+  }
+  setValue("startup", `${Math.round(navigation.loadEventEnd - navigation.startTime)} ms`);
+}
+
+function formatDuration(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m ${remainder}s`;
+  return `${remainder}s`;
+}
+
+function updateSessionDuration() {
+  setValue("session", formatDuration(performance.now() - sessionStartedAt));
+}
+
+function updateReportStatus() {
+  const status = document.querySelector("#refresh-status");
+  status.textContent = `Updated ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date())}`;
+}
+
+function openLegalDisclosureFromHash() {
+  const disclosure = document.getElementById(window.location.hash.slice(1));
+  if (disclosure instanceof HTMLDetailsElement) {
+    disclosure.open = true;
+  }
+}
+
+async function refreshReport() {
+  showSystemInfo();
+  showDisplayAndHardware();
+  showNetwork();
+  showNativeRuntime();
+  await showBattery();
+  showLoadTime();
+  updateSessionDuration();
+  updateReportStatus();
+  await Promise.all([showDeviceModel(), showStorage(), showOfflineState()]);
+}
+
+function exportReport() {
+  const values = {};
+  for (const panel of document.querySelectorAll(".details-panel")) {
+    for (const row of panel.querySelectorAll(".detail-list > div")) {
+      const label = row.querySelector("dt")?.textContent.trim();
+      const value = row.querySelector("dd")?.textContent.trim();
+      if (label && value) {
+        values[label] = value;
+      }
+    }
+  }
+  const report = {
+    app: "DeviceGlance System Snapshot",
+    generatedAt: new Date().toISOString(),
+    values,
+  };
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `deviceglance-report-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.querySelector("#guide-close").addEventListener("click", () => {
+  installGuide.hidden = true;
+});
+document.querySelector("#copy-install-link").addEventListener("click", copyAppInstallLink);
+document.querySelector("#refresh-button").addEventListener("click", refreshReport);
+dnsTestButton.addEventListener("click", runDnsTest);
+specLookupButton.addEventListener("click", lookupManufacturerSpecs);
+specModelInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") lookupManufacturerSpecs();
+});
+document.querySelector("#export-button").addEventListener("click", exportReport);
+window.addEventListener("resize", showDisplayAndHardware);
+window.addEventListener("hashchange", openLegalDisclosureFromHash);
+setInterval(updateSessionDuration, 1000);
+
+openLegalDisclosureFromHash();
+refreshReport();
+setAppInstallLink();
+setupInstallButton();
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./service-worker.js").catch((error) => {
+    console.error("Offline support could not be enabled:", error);
+    setValue("offline", "Unavailable");
+  }).then((registration) => registration && navigator.serviceWorker.ready).then((registration) => {
+    if (registration) {
+      setValue("offline", "App shell cached");
+    }
+  });
+}

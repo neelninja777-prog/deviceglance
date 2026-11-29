@@ -1,0 +1,137 @@
+name: Build signed iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      export_method:
+        description: Distribution profile type
+        required: true
+        type: choice
+        options:
+          - app-store-connect
+          - ad-hoc
+        default: ad-hoc
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: Archive and export signed IPA
+    runs-on: macos-latest
+    env:
+      IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      IOS_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      IOS_BUNDLE_IDENTIFIER: ${{ secrets.IOS_BUNDLE_IDENTIFIER }}
+      IOS_EXPORT_METHOD: ${{ inputs.export_method }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Prepare dashboard resources
+        run: sh ios/DeviceGlance/prepare-web-assets.sh
+      - name: Generate Xcode project
+        run: xcodegen generate --spec ios/DeviceGlance/project.yml --project ios/DeviceGlance
+      - name: Import distribution certificate and provisioning profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$IOS_CERTIFICATE_BASE64" || { echo "Missing IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 secret." >&2; exit 1; }
+          test -n "$IOS_CERTIFICATE_PASSWORD" || { echo "Missing IOS_DISTRIBUTION_CERTIFICATE_PASSWORD secret." >&2; exit 1; }
+          test -n "$IOS_PROFILE_BASE64" || { echo "Missing IOS_PROVISIONING_PROFILE_BASE64 secret." >&2; exit 1; }
+          test -n "$IOS_TEAM_ID" || { echo "Missing IOS_TEAM_ID secret." >&2; exit 1; }
+          test -n "$IOS_BUNDLE_IDENTIFIER" || { echo "Missing IOS_BUNDLE_IDENTIFIER secret." >&2; exit 1; }
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/deviceglance-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          CERTIFICATE_PATH="$RUNNER_TEMP/deviceglance-distribution.p12"
+          PROFILE_PATH="$RUNNER_TEMP/deviceglance.mobileprovision"
+          PROFILE_PLIST="$RUNNER_TEMP/deviceglance-profile.plist"
+          printf 'IOS_CERTIFICATE_PATH=%s\n' "$CERTIFICATE_PATH" >> "$GITHUB_ENV"
+          printf 'IOS_PROFILE_TEMP_PATH=%s\n' "$PROFILE_PATH" >> "$GITHUB_ENV"
+          printf 'IOS_PROFILE_PLIST_PATH=%s\n' "$PROFILE_PLIST" >> "$GITHUB_ENV"
+
+          printf '%s' "$IOS_CERTIFICATE_BASE64" | base64 -D > "$CERTIFICATE_PATH"
+          printf '%s' "$IOS_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          printf 'IOS_KEYCHAIN_PATH=%s\n' "$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -k "$KEYCHAIN_PATH" \
+            -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$PROFILE_PLIST")
+          [[ "$PROFILE_UUID" =~ ^[[:xdigit:]-]{36}$ ]] || { echo "Provisioning profile has an invalid UUID." >&2; exit 1; }
+          [[ "$PROFILE_NAME" != *$'\n'* && "$PROFILE_NAME" != *$'\r'* ]] || { echo "Provisioning profile has an invalid name." >&2; exit 1; }
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          INSTALLED_PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          cp "$PROFILE_PATH" "$INSTALLED_PROFILE_PATH"
+          printf 'IOS_PROVISIONING_PROFILE_PATH=%s\n' "$INSTALLED_PROFILE_PATH" >> "$GITHUB_ENV"
+          printf 'IOS_PROFILE_NAME=%s\n' "$PROFILE_NAME" >> "$GITHUB_ENV"
+          rm "$CERTIFICATE_PATH" "$PROFILE_PATH" "$PROFILE_PLIST"
+      - name: Archive iOS app
+        run: |
+          xcodebuild archive \
+            -project ios/DeviceGlance/DeviceGlance.xcodeproj \
+            -scheme DeviceGlance \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/DeviceGlance.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_NAME" \
+            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER"
+      - name: Create export options
+        run: |
+          python3 - <<'PY'
+          import os
+          import plistlib
+
+          options = {
+              "method": os.environ["IOS_EXPORT_METHOD"],
+              "teamID": os.environ["IOS_TEAM_ID"],
+              "signingStyle": "manual",
+              "provisioningProfiles": {
+                  os.environ["IOS_BUNDLE_IDENTIFIER"]: os.environ["IOS_PROFILE_NAME"]
+              },
+          }
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "ExportOptions.plist"), "wb") as stream:
+              plistlib.dump(options, stream)
+          PY
+      - name: Export signed IPA
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/DeviceGlance.xcarchive" \
+            -exportPath "$RUNNER_TEMP/ipa-export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+      - name: Upload signed IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeviceGlance-iOS-IPA
+          path: ${{ runner.temp }}/ipa-export/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${IOS_KEYCHAIN_PATH:-}" ] && [ -f "$IOS_KEYCHAIN_PATH" ]; then
+            security delete-keychain "$IOS_KEYCHAIN_PATH"
+          fi
+          if [ -n "${IOS_PROVISIONING_PROFILE_PATH:-}" ] && [ -f "$IOS_PROVISIONING_PROFILE_PATH" ]; then
+            rm "$IOS_PROVISIONING_PROFILE_PATH"
+          fi
+          for file in "${IOS_CERTIFICATE_PATH:-}" "${IOS_PROFILE_TEMP_PATH:-}" "${IOS_PROFILE_PLIST_PATH:-}"; do
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              rm "$file"
+            fi
+          done

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=DeviceGlance
+Exec=AppRun
+Icon=deviceglance
+Categories=System;Utility;
+Terminal=false

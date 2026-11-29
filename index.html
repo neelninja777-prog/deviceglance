@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b1110">
+    <meta name="description" content="A private device dashboard with an installable desktop system monitor.">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="DeviceGlance">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>DeviceGlance — device snapshot</title>
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./icons/icon-180.png">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="DeviceGlance home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <rect x="5" y="5" width="30" height="25" rx="4" stroke="currentColor" stroke-width="2"/>
+              <path d="M2 35h36M13 17.5c1.8-2.7 4.1-4 7-4s5.2 1.3 7 4c-1.8 2.7-4.1 4-7 4s-5.2-1.3-7-4Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="20" cy="17.5" r="2" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="brand-name">deviceglance<span class="brand-period">.</span></span>
+        </a>
+        <div class="topbar-actions">
+          <span class="privacy-chip"><span class="status-dot"></span>Private by design</span>
+          <button class="install-button" id="install-button" type="button">Install app</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="intro">
+          <div class="eyebrow"><span class="eyebrow-line"></span>DEVICE SNAPSHOT <span id="live-platform">· READING DEVICE</span></div>
+          <h1>Your browser’s<br><span>device snapshot.</span></h1>
+          <p class="intro-copy">This website can only show details your browser shares. For accurate Mac hardware, RAM, CPU, storage, battery, uptime, and Wi-Fi diagnostics, download and open the native Mac app below.</p>
+          <div class="device-identity" aria-live="polite">
+            <svg id="device-art" viewBox="0 0 96 72" fill="none" aria-hidden="true">
+              <g id="device-laptop-art">
+                <rect x="22" y="6" width="52" height="44" rx="4" fill="#15201c" stroke="currentColor" stroke-width="2"/>
+                <path d="M29 32h10l6-12 8 22 7-14h8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M15 57h66l-7 7H22l-7-7Z" fill="currentColor"/>
+              </g>
+              <g id="device-phone-art" style="display:none">
+                <rect x="32" y="3" width="32" height="66" rx="7" fill="#15201c" stroke="currentColor" stroke-width="2"/>
+                <path d="M37 39h6l4-9 5 17 5-11h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M44 9h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="48" cy="61" r="2" fill="currentColor"/>
+              </g>
+            </svg>
+            <div class="device-identity-copy">
+              <span class="section-kicker">DETECTED DEVICE</span>
+              <strong id="device-name">Checking device…</strong>
+              <span id="device-name-detail">Reading browser-visible model information</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="diagnostic-banner" id="desktop-download">
+          <div class="banner-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none"><path d="M5 22h7l4-11 7 19 5-12h7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="banner-copy">
+            <span class="section-kicker">THIS PAGE IS A BROWSER PREVIEW</span>
+            <h2>Need the real system stats?</h2>
+            <p>Download the native macOS app, open the DMG, and drag DeviceGlance to Applications. Launch DeviceGlance from Applications—not this Safari page—to see system-level readings. Browser-only values below may be estimated or unavailable.</p>
+          </div>
+          <a class="download-button" href="./downloads/DeviceGlance-macOS.dmg" download="DeviceGlance-macOS.dmg"><span>Download Mac app · 12.8 MB</span><span aria-hidden="true">↓</span></a>
+        </section>
+
+        <section class="install-guide" id="install-guide" aria-live="polite" hidden>
+          <div class="guide-heading">
+            <h2 id="guide-title">Install DeviceGlance</h2>
+            <button class="guide-close" id="guide-close" type="button" aria-label="Close install instructions">×</button>
+          </div>
+          <ol id="guide-steps"></ol>
+          <div class="install-link-card">
+            <div class="install-link-copy">
+              <span class="section-kicker">APP LINK</span>
+              <p>Open this address on the device you want to install.</p>
+              <a id="app-install-link" href="./" target="_blank" rel="noopener">Loading app link…</a>
+              <span id="copy-status" role="status" aria-live="polite"></span>
+            </div>
+            <button class="secondary-button" id="copy-install-link" type="button">Copy link</button>
+          </div>
+        </section>
+
+        <section class="dashboard-toolbar" aria-label="Report controls">
+          <div class="report-state">
+            <span class="status-dot"></span>
+            <span id="refresh-status">Reading device information…</span>
+          </div>
+          <div class="toolbar-actions">
+            <button class="secondary-button" id="refresh-button" type="button">Refresh</button>
+            <button class="secondary-button" id="export-button" type="button">Export report</button>
+          </div>
+        </section>
+
+        <section class="stats-grid" aria-label="Key device information">
+          <article class="stat-card featured-card">
+            <div class="stat-top"><span class="stat-label">OPERATING SYSTEM</span><span class="stat-icon">01</span></div>
+            <p class="stat-value" id="platform-value">Reading…</p>
+            <p class="stat-detail" id="platform-detail">Reported by your browser</p>
+          </article>
+          <article class="stat-card featured-card">
+            <div class="stat-top"><span class="stat-label">DEVICE MEMORY</span><span class="stat-icon">02</span></div>
+            <p class="stat-value" id="memory-value">Checking…</p>
+            <p class="stat-detail" id="memory-detail">Approximate browser-provided estimate</p>
+          </article>
+          <article class="stat-card featured-card">
+            <div class="stat-top"><span class="stat-label">CPU THREADS</span><span class="stat-icon">03</span></div>
+            <p class="stat-value" id="threads-value">Checking…</p>
+            <p class="stat-detail" id="threads-detail">Logical processors available to this page</p>
+          </article>
+          <article class="stat-card featured-card">
+            <div class="stat-top"><span class="stat-label">NETWORK STATUS</span><span class="stat-icon">04</span></div>
+            <p class="stat-value" id="network-value">Checking…</p>
+            <p class="stat-detail" id="network-detail">Connection hints provided by browser</p>
+          </article>
+        </section>
+
+        <nav class="section-tabs" aria-label="Device information sections">
+          <a href="#hardware">Hardware</a>
+          <a href="#system">System</a>
+          <a href="#performance">Performance</a>
+          <a href="#display">Display</a>
+          <a href="#network">Network</a>
+          <a href="#power">Power &amp; storage</a>
+        </nav>
+
+        <div class="details-grid">
+          <details class="details-panel" id="hardware" open>
+            <summary class="panel-heading"><span class="section-kicker">01 / DEVICE</span><h2>Hardware</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Device model</dt><dd id="model-value">Checking…</dd></div>
+              <div><dt>Processor architecture</dt><dd id="architecture-value">Checking…</dd></div>
+              <div><dt>Logical CPU threads</dt><dd id="threads-detail-value">Checking…</dd></div>
+              <div><dt>Touch points</dt><dd id="touch-value">Checking…</dd></div>
+              <div><dt>Device memory</dt><dd id="memory-detail-value">Checking…</dd></div>
+              <div><dt>RAM used (estimate)</dt><dd id="memory-used-value">Not exposed by browser</dd></div>
+              <div><dt>RAM available</dt><dd id="memory-available-value">Not exposed by browser</dd></div>
+            </dl>
+            <details class="spec-lookup" id="spec-lookup">
+              <summary>Find manufacturer-published specs</summary>
+              <label for="spec-model-input">Device model (not a live reading)</label>
+              <div class="spec-search-row">
+                <input id="spec-model-input" type="text" autocomplete="off" placeholder="e.g. MacBook Neo or Pixel 10">
+                <button class="secondary-button" id="spec-search-button" type="button">Look up</button>
+              </div>
+              <div id="spec-lookup-result" class="spec-lookup-result" aria-live="polite"></div>
+              <p class="panel-note">A model search opens an external search provider; only search when you choose. Published specs cannot reveal live RAM use, battery charge, Wi-Fi IP, or the exact configuration of your device.</p>
+            </details>
+          </details>
+
+          <details class="details-panel" id="system">
+            <summary class="panel-heading"><span class="section-kicker">02 / SOFTWARE</span><h2>System &amp; browser</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Operating system</dt><dd id="system-value">Checking…</dd></div>
+              <div><dt>OS version</dt><dd id="os-version-value">Not shared</dd></div>
+              <div><dt>Browser</dt><dd id="browser-value">Checking…</dd></div>
+              <div><dt>Language</dt><dd id="language-value">Checking…</dd></div>
+              <div><dt>Time zone</dt><dd id="timezone-value">Checking…</dd></div>
+              <div><dt>Cookies</dt><dd id="cookies-value">Checking…</dd></div>
+              <div><dt>Secure connection</dt><dd id="secure-value">Checking…</dd></div>
+            </dl>
+          </details>
+
+          <details class="details-panel" id="performance">
+            <summary class="panel-heading"><span class="section-kicker">03 / RUNTIME</span><h2>Performance</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Page load time</dt><dd id="startup-value">Measuring…</dd></div>
+              <div><dt>Session duration</dt><dd id="session-value">0 seconds</dd></div>
+              <div><dt>Device uptime</dt><dd id="uptime-value">Not exposed by browser</dd></div>
+              <div><dt>Running processes</dt><dd id="processes-value">Not exposed by browser</dd></div>
+              <div><dt>CPU activity</dt><dd>Not exposed by browser</dd></div>
+              <div><dt>System load average</dt><dd>Not exposed by browser</dd></div>
+              <div><dt>Connection round-trip</dt><dd id="rtt-value">Not shared</dd></div>
+            </dl>
+          </details>
+
+          <details class="details-panel" id="display">
+            <summary class="panel-heading"><span class="section-kicker">04 / SCREEN</span><h2>Display &amp; input</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Screen resolution</dt><dd id="screen-value">Checking…</dd></div>
+              <div><dt>Physical pixel resolution (estimated in browser)</dt><dd id="native-pixels-value">Checking…</dd></div>
+              <div><dt>Available screen area</dt><dd id="available-screen-value">Checking…</dd></div>
+              <div><dt>Browser viewport</dt><dd id="display-value">Checking…</dd></div>
+              <div><dt>Pixel ratio</dt><dd id="pixel-ratio-value">Checking…</dd></div>
+              <div><dt>Color depth</dt><dd id="color-depth-value">Checking…</dd></div>
+              <div><dt>Observed refresh rate</dt><dd id="refresh-value">Measuring…</dd></div>
+              <div><dt>Observed frame interval</dt><dd id="frame-interval-value">Measuring…</dd></div>
+              <div><dt>Screen type</dt><dd id="screen-type-value">Not exposed by browser</dd></div>
+              <div><dt>Peak brightness (nits)</dt><dd id="brightness-value">Not exposed by browser</dd></div>
+              <div><dt>Pixel response time (ms)</dt><dd id="response-time-value">Not exposed by browser</dd></div>
+              <div><dt>Screen orientation</dt><dd id="orientation-value">Checking…</dd></div>
+              <div><dt>Reduced motion</dt><dd id="motion-value">Checking…</dd></div>
+            </dl>
+          </details>
+
+          <details class="details-panel" id="network" open>
+            <summary class="panel-heading"><span class="section-kicker">05 / CONNECTION</span><h2>Network &amp; DNS</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Internet status</dt><dd id="online-value">Checking…</dd></div>
+              <div><dt>Connection type</dt><dd id="connection-type-value">Not shared</dd></div>
+              <div><dt>Estimated download speed</dt><dd id="downlink-value">Not shared</dd></div>
+              <div><dt>Data saver</dt><dd id="save-data-value">Not shared</dd></div>
+              <div><dt>Wi-Fi interface</dt><dd id="wifi-interface-value">Not exposed by browser</dd></div>
+              <div><dt>Wi-Fi private IP address</dt><dd id="wifi-ip-value">Hidden by browser privacy</dd></div>
+              <div><dt>Wi-Fi gateway</dt><dd id="wifi-gateway-value">Not exposed by browser</dd></div>
+              <div><dt>Wi-Fi DNS servers</dt><dd id="wifi-dns-value">Not exposed by browser</dd></div>
+              <div><dt>Wi-Fi link speed</dt><dd id="wifi-link-speed-value">Not exposed by browser</dd></div>
+              <div><dt>Wi-Fi frequency</dt><dd id="wifi-frequency-value">Not exposed by browser</dd></div>
+              <div><dt>Wi-Fi signal strength</dt><dd id="wifi-signal-value">Not exposed by browser</dd></div>
+              <div><dt>Public IP address</dt><dd>Not collected</dd></div>
+            </dl>
+            <div class="dns-test">
+              <div class="dns-test-heading">
+                <div>
+                  <strong>DNS resolution check</strong>
+                  <p>Tests whether this device can resolve <code>example.com</code>.</p>
+                </div>
+                <button class="secondary-button" id="dns-test-button" type="button">Test DNS</button>
+              </div>
+              <p id="dns-test-status" role="status" aria-live="polite">Not tested</p>
+            </div>
+            <details class="dns-help" id="dns-help">
+              <summary>DNS problem? See fixes for your device</summary>
+              <ol>
+                <li>Reconnect to Wi-Fi. If every device on the network fails, restart the router and check with your internet provider.</li>
+                <li>Temporarily pause a VPN, filtering app, or custom DNS setting, then run the test again.</li>
+                <li><strong>Android:</strong> Settings → Network &amp; internet → Private DNS → Automatic. For the Wi-Fi network, set IP/DNS assignment to DHCP/Automatic.</li>
+                <li><strong>iPhone/iPad:</strong> Settings → Wi-Fi → ⓘ beside the network → Configure DNS → Automatic.</li>
+                <li><strong>Mac:</strong> System Settings → Wi-Fi → Details → DNS. Restore automatic/router-provided DNS or your trusted network’s settings.</li>
+                <li><strong>Windows:</strong> Settings → Network &amp; Internet → Wi-Fi → DNS server assignment → Edit → Automatic (DHCP).</li>
+                <li><strong>Linux:</strong> Open your network’s Wi-Fi settings and restore Automatic/DHCP DNS.</li>
+              </ol>
+              <p class="panel-note">DeviceGlance only reads DNS settings and runs the test you request; it never changes network settings. If you enter custom DNS addresses, use ones published by a provider you trust.</p>
+            </details>
+          </details>
+
+          <details class="details-panel" id="power">
+            <summary class="panel-heading"><span class="section-kicker">06 / DEVICE STATUS</span><h2>Power &amp; storage</h2></summary>
+            <dl class="detail-list">
+              <div><dt>Battery level</dt><dd id="battery-value">Checking…</dd></div>
+              <div><dt>Battery status</dt><dd id="battery-detail">May be restricted</dd></div>
+              <div><dt>App storage used</dt><dd id="storage-used-value">Checking…</dd></div>
+              <div><dt>App storage quota</dt><dd id="storage-quota-value">Checking…</dd></div>
+              <div><dt>System storage</dt><dd id="system-storage-value">Not exposed by browser</dd></div>
+              <div><dt>Offline app shell</dt><dd id="offline-value">Checking…</dd></div>
+            </dl>
+            <p class="panel-note">Storage figures are for this website’s browser storage, not your whole disk.</p>
+          </details>
+        </div>
+
+      </main>
+
+      <footer class="footer">
+        <span>DEVICEGLANCE <span class="footer-separator">/</span> YOUR DEVICE, YOUR DATA</span>
+        <span>Device readings stay local unless you export or share them.</span>
+        <span>Copyright &copy; 2026 DeviceGlance. All rights reserved.</span>
+        <nav class="footer-links" aria-label="Legal">
+          <a href="#terms">Terms</a>
+          <a href="#privacy">Privacy</a>
+        </nav>
+      </footer>
+
+      <section class="legal-disclosures" aria-label="Legal information">
+        <details class="legal-disclosure" id="terms">
+          <summary>Terms &amp; Conditions</summary>
+          <div class="legal-copy">
+            <p><strong>Effective date: November 29, 2026</strong></p>
+            <h2>Using DeviceGlance</h2>
+            <p>DeviceGlance is an informational device and network diagnostics tool. By using it, you agree to these terms. Do not use it if you do not agree.</p>
+            <h2>Authorized use and network checks</h2>
+            <p>Use DeviceGlance only on devices and networks you own or are authorized to inspect. Optional Wi-Fi tests perform a router ping, a DNS lookup for <code>example.com</code>, and one TCP connection attempt to <code>1.1.1.1:443</code>. Network operators may see those requests. The app does not change network settings or send Wi-Fi credentials.</p>
+            <h2>Accuracy and availability</h2>
+            <p>Readings depend on the operating system, browser, hardware, and permissions. Some values may be estimates, unavailable, delayed, or inaccurate. The app is not a substitute for manufacturer support, professional advice, or emergency monitoring.</p>
+            <h2>Reports and feedback</h2>
+            <p>You are responsible for reviewing and protecting any report you export or share. Feedback opens a draft in your email app; it is sent only if you choose to send it.</p>
+            <h2>Disclaimer and changes</h2>
+            <p>DeviceGlance is provided “as is” to the extent permitted by applicable law. Nothing in these terms limits rights that cannot legally be excluded. These terms may be updated with a revised effective date.</p>
+          </div>
+        </details>
+
+        <details class="legal-disclosure" id="privacy">
+          <summary>Privacy Policy</summary>
+          <div class="legal-copy">
+            <p><strong>Effective date: November 29, 2026</strong></p>
+            <h2>Information processed on your device</h2>
+            <p>The desktop app reads system values such as device name, hardware, CPU, memory, storage, battery, uptime, processes, display, and Wi-Fi details. The web app uses browser-provided information such as browser and operating-system labels, language, time zone, screen dimensions, approximate memory, storage estimates, online status, and battery information when available. Native Android and iOS apps may provide device class, operating-system version, processor architecture and count, installed memory, battery, display pixels and refresh rate, and the current Wi-Fi IPv4 address where the platform exposes them.</p>
+            <h2>No app telemetry</h2>
+            <p>DeviceGlance has no account system, advertising, analytics, or telemetry service. It does not intentionally upload collected device readings. Readings are held locally while the app runs. The web app may cache application files on your device for offline use.</p>
+            <h2>Wi-Fi diagnostics</h2>
+            <p>Wi-Fi details can include SSID, BSSID, adapter MAC address, private IP address, gateway, DNS servers, signal, channel, and security mode. Optional tests make one ping to your router, one DNS query for <code>example.com</code> through your configured resolver, and one TCP connection attempt to <code>1.1.1.1:443</code>. Your network operator, DNS resolver, or endpoint may observe connection metadata. The tests do not send passwords or Wi-Fi credentials.</p>
+            <p>The website’s optional DNS check contacts <code>example.com</code> to test name resolution and HTTPS connectivity; the Android app resolves the hostname directly. The website does not run this check until you select <strong>Test DNS</strong>. If you open a manufacturer-spec search, your entered model is sent to Google only after you select the search link.</p>
+            <h2>Exports and feedback</h2>
+            <p>Exported JSON reports are saved by your device and may contain identifying or private network details. Review a report before sharing it. The feedback feature opens an email draft addressed to the recipient you enter. DeviceGlance does not receive or store the draft; if you send it, your email provider and recipient process it under their own policies.</p>
+            <h2>Hosting and retention</h2>
+            <p>When you use a hosted version, its hosting provider and network services may process standard connection metadata, such as your IP address, request time, and requested page, under their own policies. DeviceGlance does not control that processing. Clear browser site data to remove the cached web app; delete exported files or sent email using your device or email provider.</p>
+            <h2>Your choices</h2>
+            <p>You can decline optional Wi-Fi tests, avoid exporting or sending reports, and close the app at any time. DeviceGlance does not request camera, microphone, contacts, or location access.</p>
+          </div>
+        </details>
+      </section>
+    </div>
+  </body>
+</html>
