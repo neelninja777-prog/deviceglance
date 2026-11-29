@@ -11,12 +11,17 @@ const dnsTestStatus = document.querySelector("#dns-test-status");
 const specModelInput = document.querySelector("#spec-model-input");
 const specLookupButton = document.querySelector("#spec-search-button");
 const specLookupResult = document.querySelector("#spec-lookup-result");
+const healthSummary = document.querySelector("#health-summary");
+const healthFindings = document.querySelector("#health-findings");
+const healthSearchLink = document.querySelector("#health-search-link");
+const healthSearchStatus = document.querySelector("#health-search-status");
 const sessionStartedAt = performance.now();
 let installPrompt = null;
 let batteryManager = null;
 let batteryPromise = null;
 let batteryListenersAttached = false;
 let networkListenersAttached = false;
+let lastDnsTest = null;
 
 function setValue(id, value, detail) {
   const valueElement = document.querySelector(`#${id}-value`);
@@ -32,9 +37,14 @@ function setValue(id, value, detail) {
 }
 
 function completeDnsTest(result) {
+  lastDnsTest = {
+    passed: /succeeded|resolved/i.test(result),
+    detail: result,
+  };
   dnsTestStatus.textContent = result;
   dnsTestButton.disabled = false;
   dnsTestButton.textContent = "Test DNS again";
+  renderHealthCheck();
 }
 
 window.deviceGlanceDnsResult = completeDnsTest;
@@ -349,6 +359,20 @@ function showDeviceIdentity(model) {
     laptopArt.style.display = isMobile ? "none" : "";
     phoneArt.style.display = isMobile ? "" : "none";
   }
+  configurePlatformPresentation(platform);
+  renderHealthCheck();
+}
+
+function configurePlatformPresentation(platform = platformInfo()) {
+  const downloadBanner = document.querySelector("#desktop-download");
+  const introCopy = document.querySelector("#intro-copy");
+  const nativeApp = Boolean(window.DeviceGlanceNative);
+  const showMacDownload = platform === "macOS" && !nativeApp;
+
+  downloadBanner.hidden = !showMacDownload;
+  introCopy.textContent = showMacDownload
+    ? "This page is a browser preview. For more complete system, battery, storage, and Wi-Fi readings on Mac, download the native app below and launch it from Applications."
+    : "This browser preview can only show details your device shares. Install it for quick access; system-level readings depend on the operating system and may require a native app.";
 }
 
 function showNetwork() {
@@ -374,6 +398,7 @@ function showNetwork() {
       setValue("save-data", "Not shared");
       setValue("rtt", "Not shared");
       setValue("network", online ? "Online" : "Offline", "Connection details are not shared by this browser");
+      renderHealthCheck();
       return;
     }
 
@@ -387,6 +412,7 @@ function showNetwork() {
     setValue("downlink", downlink);
     setValue("save-data", typeof connection.saveData === "boolean" ? (connection.saveData ? "On" : "Off") : "Not shared");
     setValue("rtt", Number.isFinite(connection.rtt) ? `${connection.rtt} ms (estimate)` : "Not shared");
+    renderHealthCheck();
   };
 
   if (!networkListenersAttached) {
@@ -405,6 +431,7 @@ function showNativeBattery() {
   }
   const charging = window.DeviceGlanceNative?.isBatteryCharging?.();
   setValue("battery", `${nativeBatteryLevel}%`, charging ? "Charging" : "On battery");
+  renderHealthCheck();
   return true;
 }
 
@@ -426,6 +453,7 @@ async function showBattery() {
         `${Math.round(batteryManager.level * 100)}%`,
         batteryManager.charging ? "Charging" : "On battery",
       );
+      renderHealthCheck();
     };
     update();
     if (!batteryListenersAttached) {
@@ -449,6 +477,7 @@ async function showStorage() {
   if (!navigator.storage?.estimate) {
     setValue("storage-used", "Not available");
     setValue("storage-quota", "Not available");
+    renderHealthCheck();
     return;
   }
   try {
@@ -459,6 +488,170 @@ async function showStorage() {
     setValue("storage-used", "Not shared");
     setValue("storage-quota", "Not shared");
   }
+  renderHealthCheck();
+}
+
+function bytesFromText(value) {
+  const match = value.match(/([\d,]+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)\b/i);
+  if (!match) return null;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  return Number(match[1].replaceAll(",", "")) * 1024 ** units.indexOf(match[2].toUpperCase());
+}
+
+function renderHardwareCheck(name, passed, detail, fix, checks, findings) {
+  const check = { name, passed, detail, fix };
+  checks.push(check);
+  if (!passed) findings.push(check);
+}
+
+function renderHealthCheck() {
+  if (!healthSummary || !healthFindings || !healthSearchLink) return;
+
+  const checks = [];
+  const findings = [];
+  renderHardwareCheck(
+    "Internet connection",
+    navigator.onLine,
+    navigator.onLine ? "The browser reports this device online." : "The browser reports this device offline.",
+    "Reconnect to a trusted network, then check whether a sign-in page, VPN, or firewall is blocking access.",
+    checks,
+    findings,
+  );
+
+  const bridge = window.DeviceGlanceNative;
+  const usedMemory = bytesFromText(bridge?.getUsedDeviceMemory?.() || "");
+  const availableMemory = bytesFromText(bridge?.getAvailableDeviceMemory?.() || "");
+  if (usedMemory !== null && availableMemory !== null && usedMemory + availableMemory > 0) {
+    const memoryPercent = (usedMemory / (usedMemory + availableMemory)) * 100;
+    if (memoryPercent >= 90) {
+      renderHardwareCheck(
+        "Memory use",
+        false,
+        `${memoryPercent.toFixed(0)}% of reported memory is in use.`,
+        "Review memory-heavy apps and recheck. A high reading can be temporary and does not diagnose faulty RAM.",
+        checks,
+        findings,
+      );
+    } else {
+      renderHardwareCheck(
+        "Memory use",
+        true,
+        `${memoryPercent.toFixed(0)}% of reported memory is in use.`,
+        "",
+        checks,
+        findings,
+      );
+    }
+  }
+
+  const systemStorage = bridge?.getSystemStorage?.() || "";
+  const storageMatch = systemStorage.match(/([\d.]+)\s*GB total.*?([\d.]+)\s*GB available/i);
+  if (storageMatch) {
+    const total = Number(storageMatch[1]);
+    const available = Number(storageMatch[2]);
+    if (total > 0 && Number.isFinite(available)) {
+      const freePercent = Math.min(100, Math.max(0, (available / total) * 100));
+      if (freePercent <= 10) {
+        renderHardwareCheck(
+          "System storage",
+          false,
+          `${freePercent.toFixed(1)}% of reported system storage is available.`,
+          "Back up important files, then use your operating system's storage settings to remove or move files you recognize.",
+          checks,
+          findings,
+        );
+      } else {
+        renderHardwareCheck(
+          "System storage",
+          true,
+          `${freePercent.toFixed(1)}% of reported system storage is available.`,
+          "",
+          checks,
+          findings,
+        );
+      }
+    }
+  }
+
+  const battery = document.querySelector("#battery-value")?.textContent || "";
+  const batteryDetail = document.querySelector("#battery-detail")?.textContent || "";
+  const batteryMatch = battery.match(/(\d+(?:\.\d+)?)%/);
+  if (batteryMatch) {
+    const level = Number(batteryMatch[1]);
+    if (level <= 20 && !/charg/i.test(batteryDetail)) {
+      renderHardwareCheck(
+        "Battery charge",
+        false,
+        `${level}% charge; battery wear is not measured.`,
+        "Connect the device to power. A low charge reading is not a battery health diagnosis.",
+        checks,
+        findings,
+      );
+    } else {
+      renderHardwareCheck(
+        "Battery charge",
+        true,
+        `${level}% charge; battery wear is not measured.`,
+        "",
+        checks,
+        findings,
+      );
+    }
+  }
+
+  if (lastDnsTest) {
+    renderHardwareCheck(
+      "DNS / HTTPS test",
+      lastDnsTest.passed,
+      lastDnsTest.detail,
+      "Reconnect to Wi-Fi, check the router's DNS or VPN settings, and retry. DeviceGlance does not change network settings.",
+      checks,
+      findings,
+    );
+  }
+
+  healthFindings.replaceChildren();
+  for (const check of checks) {
+    const item = document.createElement("li");
+    item.className = check.passed ? "health-ok" : "health-attention";
+    const label = document.createElement("strong");
+    label.textContent = `${check.passed ? "OK" : "CHECK"} · ${check.name}: `;
+    item.append(label, document.createTextNode(check.detail));
+    if (!check.passed) {
+      const fix = document.createElement("span");
+      fix.className = "health-fix";
+      fix.textContent = ` Suggested next step: ${check.fix}`;
+      item.append(fix);
+    }
+    healthFindings.append(item);
+  }
+
+  if (findings.length) {
+    healthSummary.textContent = `${findings.length} attention signal(s) found in readings available to this app. This is not proof of hardware failure.`;
+    healthSummary.dataset.state = "attention";
+  } else if (checks.some((check) => ["Memory use", "System storage", "Battery charge"].includes(check.name))) {
+    healthSummary.textContent = `No warning signals found across ${checks.length} available check(s).`;
+    healthSummary.dataset.state = "clear";
+    const item = document.createElement("li");
+    item.className = "health-limited";
+    item.textContent = "Temperature, fan, disk SMART health, and battery wear are not reliably exposed to this app.";
+    healthFindings.append(item);
+  } else {
+    healthSummary.textContent = "Limited: this browser does not expose system-level hardware health readings.";
+    healthSummary.dataset.state = "limited";
+    const item = document.createElement("li");
+    item.className = "health-limited";
+    item.textContent = checks.length
+      ? "Network status is available, but no hardware readings were shared. Open a native app for supported system metrics."
+      : "Open a native app for supported system readings. No hardware failure can be confirmed from this browser.";
+    healthFindings.append(item);
+  }
+
+  const model = specModelInput.value.trim();
+  const issueNames = findings.map((item) => item.name);
+  const query = `${model || platformInfo()} official manufacturer support ${issueNames.join(" ") || "hardware diagnostics"}`;
+  healthSearchLink.href = `https://www.google.com/search?${new URLSearchParams({ q: query })}`;
+  healthSearchStatus.textContent = "The search includes the device model and warning labels only after you select the link.";
 }
 
 async function showOfflineState() {
@@ -641,6 +834,7 @@ function openLegalDisclosureFromHash() {
 }
 
 async function refreshReport() {
+  configurePlatformPresentation();
   showSystemInfo();
   showDisplayAndHardware();
   showNetwork();
@@ -650,6 +844,7 @@ async function refreshReport() {
   updateSessionDuration();
   updateReportStatus();
   await Promise.all([showDeviceModel(), showStorage(), showOfflineState()]);
+  renderHealthCheck();
 }
 
 function exportReport() {
@@ -667,6 +862,11 @@ function exportReport() {
     app: "DeviceGlance System Snapshot",
     generatedAt: new Date().toISOString(),
     values,
+    health: {
+      summary: healthSummary.textContent,
+      checks: [...healthFindings.querySelectorAll("li")].map((item) => item.textContent),
+      scope: document.querySelector("#health-scope").textContent,
+    },
   };
   const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -682,6 +882,7 @@ document.querySelector("#guide-close").addEventListener("click", () => {
 });
 document.querySelector("#copy-install-link").addEventListener("click", copyAppInstallLink);
 document.querySelector("#refresh-button").addEventListener("click", refreshReport);
+document.querySelector("#health-refresh-button").addEventListener("click", refreshReport);
 dnsTestButton.addEventListener("click", runDnsTest);
 specLookupButton.addEventListener("click", lookupManufacturerSpecs);
 specModelInput.addEventListener("keydown", (event) => {

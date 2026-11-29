@@ -1,3 +1,4 @@
+import json
 import unittest
 from contextlib import nullcontext, redirect_stderr
 from io import StringIO
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import Debug
 import DeviceGlance
+import hardware_diagnostics
 import wifi_diagnostics
 
 
@@ -200,6 +202,71 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         self.assertEqual(report["Battery"], "75% (charging)")
         self.assertEqual(report["Running processes"], "42")
         self.assertEqual(report["Screen resolution"], "1920 × 1080 px")
+        health = json.loads(report["Hardware health assessment"])
+        self.assertIn(health["status"], {"NO WARNING SIGNALS", "ATTENTION"})
+
+
+class HardwareDiagnosticsTests(unittest.TestCase):
+    def test_reports_low_storage_memory_and_battery_with_safe_fixes(self) -> None:
+        assessment = hardware_diagnostics.evaluate_hardware_health(
+            {
+                "CPU activity": "20% user, 10% system, 70% idle",
+                "RAM total": "8.0 GB",
+                "RAM used": "7.6 GB",
+                "System drive total": "100.0 GB",
+                "System drive free": "4.0 GB",
+                "Battery": "8% (discharging)",
+            }
+        )
+
+        self.assertEqual(assessment["status"], "ATTENTION")
+        self.assertEqual(
+            [item["name"] for item in assessment["checks"] if item["status"] == "ATTENTION"],
+            ["Memory use", "System drive space", "Battery charge"],
+        )
+        self.assertTrue(
+            all(
+                item.get("recommendation")
+                for item in assessment["checks"]
+                if item["status"] == "ATTENTION"
+            )
+        )
+        self.assertTrue(
+            any("faulty RAM" in item for item in assessment["recommendations"])
+        )
+        self.assertTrue(
+            any(
+                "avoid deleting system files" in item
+                for item in assessment["recommendations"]
+            )
+        )
+        self.assertTrue(
+            any(
+                "battery wear" in item.lower()
+                for item in assessment["recommendations"]
+            )
+        )
+
+    def test_reports_no_warning_for_normal_system_readings(self) -> None:
+        assessment = hardware_diagnostics.evaluate_hardware_health(
+            {
+                "CPU activity": "10% total (user 6%, system 4%)",
+                "RAM total": "16.0 GB",
+                "RAM used": "8.0 GB",
+                "System drive total": "500.0 GB",
+                "System drive free": "200.0 GB",
+                "Battery": "80% (charging)",
+            }
+        )
+
+        self.assertEqual(assessment["status"], "NO WARNING SIGNALS")
+        self.assertEqual(assessment["recommendations"], [])
+
+    def test_marks_unavailable_metrics_as_limited_instead_of_faults(self) -> None:
+        assessment = hardware_diagnostics.evaluate_hardware_health({})
+
+        self.assertEqual(assessment["status"], "LIMITED DATA")
+        self.assertTrue(all(item["status"] == "UNAVAILABLE" for item in assessment["checks"]))
 
 
 class WifiDiagnosticsTests(unittest.TestCase):

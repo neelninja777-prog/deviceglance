@@ -387,34 +387,34 @@ public final class MainActivity extends Activity {
             if (manager == null) {
                 return null;
             }
-
-            private LinkProperties activeWifiLinkProperties() {
-                ConnectivityManager manager =
-                    (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (manager == null) {
-                    return null;
-                }
-                Network network = manager.getActiveNetwork();
-                NetworkCapabilities capabilities =
-                    network == null ? null : manager.getNetworkCapabilities(network);
-                if (network == null || capabilities == null
-                    || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    return null;
-                }
-                return manager.getLinkProperties(network);
-            }
-
-            private WifiInfo activeWifiInfo() {
-                if (activeWifiLinkProperties() == null) {
-                    return null;
-                }
-                WifiManager manager =
-                    (WifiManager) activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                return manager == null ? null : manager.getConnectionInfo();
-            }
             ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(memory);
             return memory;
+        }
+
+        private LinkProperties activeWifiLinkProperties() {
+            ConnectivityManager manager =
+                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null) {
+                return null;
+            }
+            Network network = manager.getActiveNetwork();
+            NetworkCapabilities capabilities =
+                network == null ? null : manager.getNetworkCapabilities(network);
+            if (network == null || capabilities == null
+                || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return null;
+            }
+            return manager.getLinkProperties(network);
+        }
+
+        private WifiInfo activeWifiInfo() {
+            if (activeWifiLinkProperties() == null) {
+                return null;
+            }
+            WifiManager manager =
+                (WifiManager) activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            return manager == null ? null : manager.getConnectionInfo();
         }
 
         private static String formatGigabytes(long bytes) {

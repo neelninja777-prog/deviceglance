@@ -21,6 +21,7 @@ from tkinter import filedialog, ttk
 from urllib.parse import quote, urlencode
 
 import Debug as diagnostics
+import hardware_diagnostics
 import wifi_diagnostics
 
 
@@ -113,7 +114,12 @@ exported files or sent email using your device or email provider.
 6. Your choices
 You can decline optional Wi-Fi tests, avoid exporting or sending reports, and
 close the app at any time. DeviceGlance does not request camera, microphone,
-contacts, or location access."""
+contacts, or location access.
+
+7. Optional web searches
+If you choose to search online for device-specific support, the device model and
+the names of any attention signals are included in a search sent to Google.
+DeviceGlance does not run that search automatically or send live readings."""
 
 
 def parse_lines(lines: list[str]) -> dict[str, str]:
@@ -177,7 +183,7 @@ def collect_report(
         if battery_lines
         else "Unavailable"
     )
-    return {
+    report = {
         "Device model": diagnostics.device_model(),
         "Processor": diagnostics.processor_name(),
         "Architecture": platform.machine() or "Unavailable",
@@ -205,6 +211,11 @@ def collect_report(
         **wifi,
         "Last updated": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    report["Hardware health assessment"] = json.dumps(
+        hardware_diagnostics.evaluate_hardware_health(report),
+        ensure_ascii=False,
+    )
+    return report
 
 
 class DeviceGlanceApp:
@@ -322,6 +333,7 @@ class DeviceGlanceApp:
         self.nav_buttons: dict[str, tk.Button] = {}
         nav_pages = (
             ("Overview", "   Overview"),
+            ("Hardware health", "   Hardware health"),
             ("Hardware", "   Hardware"),
             ("Performance", "   Performance"),
             ("Network", "   Network"),
@@ -349,7 +361,7 @@ class DeviceGlanceApp:
         privacy.pack(side="bottom", fill="x", padx=22, pady=20)
         tk.Label(
             privacy,
-            text="●  LOCAL ONLY",
+            text="●  READINGS STAY LOCAL",
             bg=COLORS["sidebar"],
             fg=COLORS["accent"],
             font=("Arial", 8, "bold"),
@@ -428,6 +440,7 @@ class DeviceGlanceApp:
         self.pages: dict[str, tk.Frame] = {}
 
         self._build_overview()
+        self._build_hardware_health()
         self._build_hardware()
         self._build_performance()
         self._build_network()
@@ -693,6 +706,57 @@ class DeviceGlanceApp:
                 ("Pixel response time", "Pixel response time (ms)"),
             ],
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+
+    def _build_hardware_health(self) -> None:
+        page = self._new_page("Hardware health")
+        page.columnconfigure(0, weight=1)
+        panel = self._panel(page, "Read-only device health screening")
+        panel.grid(row=0, column=0, sticky="new")
+        self.hardware_health_status = tk.Label(
+            panel,
+            text="Waiting for system readings…",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Arial", 15, "bold"),
+            anchor="w",
+        )
+        self.hardware_health_status.pack(fill="x", padx=17, pady=(0, 8))
+        self.hardware_health_findings = tk.Label(
+            panel,
+            text="",
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=790,
+        )
+        self.hardware_health_findings.pack(fill="x", padx=17, pady=(0, 10))
+        self.hardware_health_scope = tk.Label(
+            panel,
+            text="This check uses only system readings that are available on this device.",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=790,
+        )
+        self.hardware_health_scope.pack(fill="x", padx=17, pady=(0, 12))
+        tk.Button(
+            panel,
+            text="Search the web for model-specific support",
+            command=self._search_hardware_help,
+            bg=COLORS["panel_alt"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+            bd=0,
+            padx=14,
+            pady=8,
+            cursor="hand2",
+            font=("Arial", 9),
+        ).pack(anchor="w", padx=17, pady=(0, 14))
 
     def _build_performance(self) -> None:
         page = self._new_page("Performance")
@@ -1038,6 +1102,7 @@ class DeviceGlanceApp:
         self.pages[name].tkraise()
         subtitles = {
             "Overview": "Live hardware and system health",
+            "Hardware health": "Available health signals and safe next steps",
             "Hardware": "Processor, memory, storage, and device identity",
             "Performance": "System-wide activity and resource use",
             "Network": "Local Wi-Fi details and connection status",
@@ -1290,6 +1355,7 @@ class DeviceGlanceApp:
                 widget.configure(text=value)
         for key, widget in self.wifi_detail_widgets.items():
             widget.configure(text=report.get(key, "Unavailable"))
+        self._render_hardware_health(report)
 
         cpu = report.get("CPU activity", "Unavailable")
         ram_used = report.get("RAM used", "Unavailable")
@@ -1314,6 +1380,79 @@ class DeviceGlanceApp:
         battery_match = re.search(r"(\d+(?:\.\d+)?)%", battery)
         battery_percent = float(battery_match.group(1)) if battery_match else 0
         self._update_metric("Battery", battery, "Charge and power state", battery_percent)
+
+    def _render_hardware_health(self, report: dict[str, str]) -> None:
+        try:
+            assessment = json.loads(report.get("Hardware health assessment", ""))
+        except (json.JSONDecodeError, TypeError):
+            assessment = None
+        if not isinstance(assessment, dict):
+            self.hardware_health_status.configure(
+                text="Health screening unavailable",
+                fg=COLORS["danger"],
+            )
+            self.hardware_health_findings.configure(
+                text="The system readings could not be interpreted. Refresh the report and try again."
+            )
+            return
+
+        status = assessment.get("status", "LIMITED DATA")
+        color = (
+            COLORS["danger"]
+            if status == "ATTENTION"
+            else COLORS["accent"]
+            if status == "NO WARNING SIGNALS"
+            else COLORS["muted"]
+        )
+        self.hardware_health_status.configure(
+            text=assessment.get("summary", "Health screening completed."),
+            fg=color,
+        )
+        lines: list[str] = []
+        checks = assessment.get("checks")
+        if isinstance(checks, list):
+            for check in checks:
+                if not isinstance(check, dict):
+                    continue
+                name = check.get("name", "System reading")
+                check_status = check.get("status", "UNAVAILABLE")
+                detail = check.get("detail", "")
+                lines.append(f"[{check_status}] {name}: {detail}")
+                recommendation = check.get("recommendation")
+                if isinstance(recommendation, str) and recommendation:
+                    lines.append(f"  Suggested next step: {recommendation}")
+        self.hardware_health_findings.configure(
+            text="\n".join(lines) or "No system health checks were available."
+        )
+        scope = assessment.get("scope")
+        if isinstance(scope, str):
+            self.hardware_health_scope.configure(text=scope)
+
+    def _search_hardware_help(self) -> None:
+        assessment_text = self.report.get("Hardware health assessment", "")
+        try:
+            assessment = json.loads(assessment_text)
+        except (json.JSONDecodeError, TypeError):
+            assessment = {}
+        checks = assessment.get("checks", []) if isinstance(assessment, dict) else []
+        attention = [
+            item.get("name", "")
+            for item in checks
+            if isinstance(item, dict) and item.get("status") == "ATTENTION"
+        ]
+        model = self.report.get("Device model", "")
+        issue = ", ".join(attention) if attention else "hardware support and diagnostics"
+        query = f"{model} official manufacturer support {issue}".strip()
+        url = f"https://www.google.com/search?{urlencode({'q': query})}"
+        try:
+            opened = webbrowser.open(url)
+        except (OSError, webbrowser.Error) as exc:
+            self.status.set(f"Could not open web search: {exc}")
+            return
+        if not opened:
+            self.status.set("Could not open a browser for the model-specific search.")
+            return
+        self.status.set("Search opened; the model and issue names were sent to Google.")
 
     def _update_metric(self, key: str, value: str, detail: str, percent: float) -> None:
         widget = self.summary_widgets.get(key)
