@@ -1,11 +1,11 @@
 "use strict";
 
-const CACHE_NAME = "deviceglance-shell-v16";
+const CACHE_NAME = "deviceglance-shell-v17";
 const APP_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
-  "./app.js",
+  "./app.js?v=16",
   "./manifest.webmanifest",
   "./Debug.py",
   "./icons/icon.svg",
