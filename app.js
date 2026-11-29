@@ -31,6 +31,42 @@ function setValue(id, value, detail) {
   }
 }
 
+function completeDnsTest(result) {
+  dnsTestStatus.textContent = result;
+  dnsTestButton.disabled = false;
+  dnsTestButton.textContent = "Test DNS again";
+}
+
+window.deviceGlanceDnsResult = completeDnsTest;
+
+async function runDnsTest() {
+  dnsTestButton.disabled = true;
+  dnsTestButton.textContent = "Testing…";
+  dnsTestStatus.textContent = "Checking whether example.com resolves…";
+
+  if (typeof window.DeviceGlanceNative?.checkDns === "function") {
+    window.DeviceGlanceNative.checkDns();
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    await fetch("https://example.com/", {
+      mode: "no-cors",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    completeDnsTest("DNS and HTTPS connection to example.com succeeded.");
+  } catch {
+    completeDnsTest(
+      "No response. DNS, internet access, VPN, or firewall may be blocking the test. See DNS fixes below.",
+    );
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 function setText(id, value) {
   const element = document.getElementById(id);
   if (element) {
@@ -444,42 +480,6 @@ function showNativeRuntime() {
   const processes = nativeBridge?.getRunningProcessCount?.();
   if (uptime) {
     setValue("uptime", uptime);
-  }
-
-  function completeDnsTest(result) {
-    dnsTestStatus.textContent = result;
-    dnsTestButton.disabled = false;
-    dnsTestButton.textContent = "Test DNS again";
-  }
-
-  window.deviceGlanceDnsResult = completeDnsTest;
-
-  async function runDnsTest() {
-    dnsTestButton.disabled = true;
-    dnsTestButton.textContent = "Testing…";
-    dnsTestStatus.textContent = "Checking whether example.com resolves…";
-
-    if (typeof window.DeviceGlanceNative?.checkDns === "function") {
-      window.DeviceGlanceNative.checkDns();
-      return;
-    }
-
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
-    try {
-      await fetch("https://example.com/", {
-        mode: "no-cors",
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      completeDnsTest("DNS and HTTPS connection to example.com succeeded.");
-    } catch {
-      completeDnsTest(
-        "No response. DNS, internet access, VPN, or firewall may be blocking the test. See DNS fixes below.",
-      );
-    } finally {
-      window.clearTimeout(timeout);
-    }
   }
   if (processes) {
     setValue("processes", processes);
