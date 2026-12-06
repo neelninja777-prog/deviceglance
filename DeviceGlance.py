@@ -15,30 +15,33 @@ import sys
 import threading
 import tkinter as tk
 import webbrowser
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote, urlencode
 
 import Debug as diagnostics
 import hardware_diagnostics
+import storage_cleaner
 import wifi_diagnostics
 
 
 COLORS = {
-    "background": "#0b1110",
-    "sidebar": "#0e1512",
-    "panel": "#121b17",
-    "panel_alt": "#17221c",
-    "border": "#25342c",
-    "text": "#edf3eb",
-    "muted": "#9ba99e",
-    "dim": "#718176",
-    "accent": "#c6f36b",
-    "accent_text": "#17200e",
+    "background": "#080d18",
+    "sidebar": "#0b1220",
+    "panel": "#111a2b",
+    "panel_alt": "#17243a",
+    "border": "#283852",
+    "text": "#edf3ff",
+    "muted": "#a1afc5",
+    "dim": "#73829a",
+    "accent": "#72ddf5",
+    "accent_text": "#08131d",
     "danger": "#ff9c86",
 }
 REFRESH_MS = 10_000
+FEEDBACK_EMAIL = "neelninja777@gmail.com"
 
 LEGAL_TERMS = """TERMS & CONDITIONS
 Effective date: November 29, 2026
@@ -99,10 +102,10 @@ not send passwords or Wi-Fi credentials.
 
 4. Exports and feedback
 Exported JSON reports are saved by your device and may contain identifying or
-private network details. Review a report before sharing it. The feedback
-feature opens an email draft addressed to the recipient you enter. DeviceGlance
-does not receive or store the draft; if you send it, your email provider and
-recipient process it under their own policies.
+private network details. Review a report before sharing it. Feedback opens an
+email draft addressed to neelninja777@gmail.com. DeviceGlance does not receive
+or store the draft; if you send it, your email provider and recipient process
+it under their own policies.
 
 5. Hosting and retention
 When you use a hosted version, its hosting provider and network services may
@@ -157,19 +160,25 @@ def cpu_percent(value: str) -> float | None:
     return None
 
 
-def feedback_mailto(recipient: str, category: str, rating: str, message: str) -> str:
+def feedback_mailto(category: str, rating: str, message: str) -> str:
     subject = f"DeviceGlance {category}"
     body = f"Type: {category}\nRating: {rating}\n\n{message}"
-    return f"mailto:{quote(recipient, safe='@+')}?{urlencode({'subject': subject, 'body': body})}"
+    return f"mailto:{quote(FEEDBACK_EMAIL, safe='@+')}?{urlencode({'subject': subject, 'body': body})}"
 
 
 def collect_report(
-    screen_resolution: str, include_radio_details: bool = True
+    screen_resolution: str,
+    include_radio_details: bool = True,
+    include_wifi: bool = True,
 ) -> dict[str, str]:
     memory = parse_lines(diagnostics.memory_stats())
     storage = parse_lines(diagnostics.storage_stats())
-    wifi = wifi_diagnostics.collect_wifi_details(
-        include_radio_details=include_radio_details
+    wifi = (
+        wifi_diagnostics.collect_wifi_details(
+            include_radio_details=include_radio_details
+        )
+        if include_wifi
+        else {}
     )
     battery_lines = diagnostics.battery_stats()
 
@@ -190,7 +199,23 @@ def collect_report(
         "Physical cores": diagnostics.physical_core_count(),
         "Logical cores": str(os.cpu_count() or "Unavailable"),
         "Operating system": platform.platform(),
+        "OS family": platform.system(),
+        "OS release": platform.release() or "Unavailable",
+        "OS version/build": platform.version() or "Unavailable",
+        "Kernel architecture": platform.machine() or "Unavailable",
         "Python runtime": platform.python_version(),
+        "Python implementation": platform.python_implementation(),
+        "Application mode": (
+            "Packaged desktop app" if getattr(sys, "frozen", False) else "Python source"
+        ),
+        "Application executable": Path(sys.executable).name or "Unavailable",
+        "Desktop session": (
+            "Wayland" if os.environ.get("WAYLAND_DISPLAY")
+            else "X11" if os.environ.get("DISPLAY")
+            else "Windows desktop" if platform.system() == "Windows"
+            else "macOS desktop" if platform.system() == "Darwin"
+            else "Not reported"
+        ),
         "Hostname": socket.gethostname(),
         "Screen resolution": screen_resolution,
         **diagnostics.display_details(),
@@ -211,6 +236,13 @@ def collect_report(
         **wifi,
         "Last updated": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    ram_used = bytes_from_text(report["RAM used"])
+    ram_total = bytes_from_text(report["RAM total"])
+    report["RAM use percentage"] = (
+        f"{100 * ram_used / ram_total:.1f}%"
+        if ram_used is not None and ram_total
+        else "Unavailable"
+    )
     report["Hardware health assessment"] = json.dumps(
         hardware_diagnostics.evaluate_hardware_health(report),
         ensure_ascii=False,
@@ -222,8 +254,8 @@ class DeviceGlanceApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("DeviceGlance")
-        self.root.geometry("1120x760")
-        self.root.minsize(860, 620)
+        self.root.geometry("1200x800")
+        self.root.minsize(900, 640)
         self.root.configure(bg=COLORS["background"])
 
         self.style = ttk.Style(root)
@@ -237,21 +269,77 @@ class DeviceGlanceApp:
             darkcolor=COLORS["accent"],
             thickness=5,
         )
+        self.style.configure(
+            "Treeview",
+            background=COLORS["panel_alt"],
+            fieldbackground=COLORS["panel_alt"],
+            foreground=COLORS["text"],
+            bordercolor=COLORS["border"],
+            lightcolor=COLORS["border"],
+            darkcolor=COLORS["border"],
+            rowheight=30,
+            font=("Arial", 9),
+        )
+        self.style.map(
+            "Treeview",
+            background=[("selected", COLORS["accent"])],
+            foreground=[("selected", COLORS["accent_text"])],
+        )
+        self.style.configure(
+            "Treeview.Heading",
+            background=COLORS["sidebar"],
+            foreground=COLORS["muted"],
+            bordercolor=COLORS["border"],
+            relief="flat",
+            font=("Arial", 8, "bold"),
+        )
+        self.style.map(
+            "Treeview.Heading",
+            background=[("active", COLORS["panel_alt"])],
+            foreground=[("active", COLORS["accent"])],
+        )
+        self.style.configure(
+            "TCombobox",
+            fieldbackground=COLORS["panel_alt"],
+            background=COLORS["panel_alt"],
+            foreground=COLORS["text"],
+            arrowcolor=COLORS["accent"],
+            bordercolor=COLORS["border"],
+            lightcolor=COLORS["border"],
+            darkcolor=COLORS["border"],
+            padding=6,
+        )
+        self.style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", COLORS["panel_alt"])],
+            foreground=[("readonly", COLORS["text"])],
+            selectbackground=[("readonly", COLORS["panel_alt"])],
+            selectforeground=[("readonly", COLORS["text"])],
+        )
 
         self.report: dict[str, str] = {}
         self.value_widgets: dict[str, list[tk.Label]] = {}
         self.device_identity_widgets: tuple[tk.Label, tk.Label] | None = None
         self.summary_widgets: dict[str, tuple[tk.Label, tk.Label, ttk.Progressbar]] = {}
+        self.overview_health_status: tk.Label | None = None
+        self.overview_health_detail: tk.Label | None = None
         self.refresh_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.wifi_details_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.wifi_check_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.storage_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.wifi_details_button: tk.Button | None = None
+        self.wifi_advanced_details: dict[str, str] = {}
         self.wifi_detail_widgets: dict[str, tk.Label] = {}
+        self.storage_list: ttk.Treeview | None = None
+        self.storage_status: tk.Label | None = None
+        self.cache_folders: list[storage_cleaner.CacheFolder] = []
         self.feedback_category = tk.StringVar(value="Review")
         self.feedback_rating = tk.StringVar(value="Not rated")
         self.refreshing = False
         self.wifi_details_loading = False
         self.wifi_details_loaded = False
         self.wifi_checking = False
+        self.storage_working = False
         self.refresh_timer: str | None = None
         self.current_page = "Overview"
         self.status = tk.StringVar(value="Starting local system check…")
@@ -264,7 +352,7 @@ class DeviceGlanceApp:
         self.root.columnconfigure(1, weight=1)
         self.root.rowconfigure(0, weight=1)
 
-        self.sidebar = tk.Frame(self.root, bg=COLORS["sidebar"], width=220)
+        self.sidebar = tk.Frame(self.root, bg=COLORS["sidebar"], width=204)
         self.sidebar.grid(row=0, column=0, sticky="ns")
         self.sidebar.grid_propagate(False)
 
@@ -277,32 +365,24 @@ class DeviceGlanceApp:
             bg=COLORS["sidebar"],
             highlightthickness=0,
         )
-        logo.create_rectangle(4, 4, 32, 28, outline=COLORS["accent"], width=2)
-        logo.create_line(1, 33, 35, 33, fill=COLORS["accent"], width=2)
+        logo.create_oval(
+            3,
+            3,
+            33,
+            33,
+            fill=COLORS["panel_alt"],
+            outline=COLORS["border"],
+            width=1,
+        )
         logo.create_line(
-            10,
-            16,
-            13,
-            13,
-            18,
-            11,
-            23,
-            13,
-            26,
-            16,
-            23,
-            19,
-            18,
-            21,
-            13,
-            19,
-            10,
-            16,
+            7, 19, 12, 19, 16, 12, 20, 25, 24, 17, 29, 17,
             smooth=True,
             fill=COLORS["accent"],
             width=2,
+            capstyle=tk.ROUND,
+            joinstyle=tk.ROUND,
         )
-        logo.create_oval(16, 14, 20, 18, fill=COLORS["accent"], outline="")
+        logo.create_oval(26, 14, 30, 18, fill=COLORS["accent"], outline="")
         logo.pack(side="left", padx=(0, 10))
         name = tk.Frame(brand, bg=COLORS["sidebar"])
         name.pack(side="left")
@@ -332,29 +412,28 @@ class DeviceGlanceApp:
 
         self.nav_buttons: dict[str, tk.Button] = {}
         nav_pages = (
-            ("Overview", "   Overview"),
-            ("Hardware health", "   Hardware health"),
-            ("Hardware", "   Hardware"),
-            ("Performance", "   Performance"),
-            ("Network", "   Network"),
-            ("Wi-Fi diagnostics", "       Wi-Fi diagnostics"),
-            ("Review & feedback", "   Review & feedback"),
-            ("Terms & privacy", "   Terms & privacy"),
+            ("Overview", "Overview"),
+            ("Hardware health", "Health checks"),
+            ("Hardware", "Hardware"),
+            ("Software & system", "Software & system"),
+            ("Performance", "Performance"),
+            ("Storage cleaner", "Storage cleaner"),
+            ("Network", "Network"),
+            ("Wi-Fi diagnostics", "Wi-Fi diagnostics"),
+            ("Review & feedback", "Feedback"),
+            ("Terms & privacy", "Terms & privacy"),
         )
         for page, label in nav_pages:
-            button = tk.Button(
+            button = self._button(
                 self.sidebar,
                 text=label,
+                command=lambda selected=page: self._show_page(selected),
+                variant="nav",
                 anchor="w",
                 padx=8,
                 pady=10,
-                bd=0,
-                relief="flat",
-                cursor="hand2",
-                font=("Arial", 10),
-                command=lambda selected=page: self._show_page(selected),
             )
-            button.pack(fill="x", padx=12, pady=2)
+            button.pack(fill="x", padx=12, pady=3)
             self.nav_buttons[page] = button
 
         privacy = tk.Frame(self.sidebar, bg=COLORS["sidebar"])
@@ -403,46 +482,66 @@ class DeviceGlanceApp:
 
         actions = tk.Frame(topbar, bg=COLORS["background"])
         actions.grid(row=0, column=1, rowspan=2, sticky="e")
-        self.refresh_button = tk.Button(
+        self.refresh_button = self._button(
             actions,
             text="Refresh",
             command=self._refresh,
-            bg=COLORS["accent"],
-            fg=COLORS["accent_text"],
-            activebackground="#d8ff8d",
-            activeforeground=COLORS["accent_text"],
-            bd=0,
-            padx=17,
-            pady=9,
-            cursor="hand2",
-            font=("Arial", 9, "bold"),
+            variant="primary",
         )
         self.refresh_button.pack(side="left", padx=(0, 8))
-        tk.Button(
+        self._button(
             actions,
             text="Export report",
             command=self._export_report,
-            bg=COLORS["panel_alt"],
-            fg=COLORS["text"],
-            activebackground=COLORS["border"],
-            activeforeground=COLORS["text"],
-            bd=0,
-            padx=15,
-            pady=9,
-            cursor="hand2",
-            font=("Arial", 9),
         ).pack(side="left")
 
         self.page_host = tk.Frame(self.main, bg=COLORS["background"])
         self.page_host.grid(row=1, column=0, sticky="nsew", padx=32, pady=(0, 10))
         self.page_host.columnconfigure(0, weight=1)
         self.page_host.rowconfigure(0, weight=1)
+        self.page_canvas = tk.Canvas(
+            self.page_host,
+            bg=COLORS["background"],
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        self.page_canvas.grid(row=0, column=0, sticky="nsew")
+        page_scrollbar = ttk.Scrollbar(
+            self.page_host,
+            orient="vertical",
+            command=self.page_canvas.yview,
+        )
+        page_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.page_canvas.configure(yscrollcommand=page_scrollbar.set)
+        self.page_container = tk.Frame(self.page_canvas, bg=COLORS["background"])
+        self.page_container.columnconfigure(0, weight=1)
+        self.page_container.rowconfigure(0, weight=1)
+        self.page_canvas_window = self.page_canvas.create_window(
+            (0, 0),
+            window=self.page_container,
+            anchor="nw",
+        )
+        self.page_container.bind(
+            "<Configure>",
+            lambda _event: self.page_canvas.configure(
+                scrollregion=self.page_canvas.bbox("all")
+            ),
+        )
+        self.page_canvas.bind(
+            "<Configure>",
+            lambda event: self.page_canvas.itemconfigure(
+                self.page_canvas_window,
+                width=event.width,
+            ),
+        )
         self.pages: dict[str, tk.Frame] = {}
 
         self._build_overview()
         self._build_hardware_health()
         self._build_hardware()
+        self._build_software()
         self._build_performance()
+        self._build_storage_cleaner()
         self._build_network()
         self._build_wifi_diagnostics()
         self._build_feedback()
@@ -466,8 +565,91 @@ class DeviceGlanceApp:
             font=("Arial", 8),
         ).pack(side="right")
 
+    def _button(
+        self,
+        parent: tk.Widget,
+        *,
+        text: str,
+        command: Callable[[], None],
+        variant: str = "secondary",
+        anchor: str = "center",
+        padx: int = 14,
+        pady: int = 8,
+    ) -> tk.Button:
+        is_primary = variant == "primary"
+        is_nav = variant == "nav"
+        base_color = (
+            COLORS["accent"]
+            if is_primary
+            else COLORS["sidebar"]
+            if is_nav
+            else COLORS["panel_alt"]
+        )
+        foreground = (
+            COLORS["accent_text"]
+            if is_primary
+            else COLORS["muted"]
+            if is_nav
+            else COLORS["text"]
+        )
+        hover_color = (
+            "#a8ecff"
+            if is_primary
+            else COLORS["panel_alt"]
+            if is_nav
+            else COLORS["border"]
+        )
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=base_color,
+            fg=foreground,
+            activebackground=hover_color,
+            activeforeground=foreground,
+            disabledforeground=COLORS["dim"],
+            bd=0,
+            relief="flat",
+            overrelief="flat",
+            highlightthickness=1,
+            highlightbackground=COLORS["accent"] if is_primary else COLORS["border"],
+            highlightcolor=COLORS["accent"],
+            cursor="hand2",
+            font=("Arial", 9, "bold"),
+            anchor=anchor,
+            padx=padx,
+            pady=pady,
+            takefocus=True,
+        )
+
+        def on_enter(_event: object) -> None:
+            if button["state"] != "disabled":
+                button.configure(
+                    bg=hover_color,
+                    highlightbackground=COLORS["accent"],
+                )
+
+        def on_leave(_event: object) -> None:
+            selected = is_nav and self.nav_buttons.get(self.current_page) is button
+            button.configure(
+                bg=COLORS["panel_alt"] if selected else base_color,
+                fg=COLORS["accent"] if selected else foreground,
+                highlightbackground=(
+                    COLORS["accent"] if is_primary or selected else COLORS["border"]
+                ),
+            )
+
+        button.bind("<Enter>", on_enter)
+        button.bind("<Leave>", on_leave)
+        button.bind(
+            "<FocusIn>",
+            lambda _event: button.configure(highlightbackground=COLORS["accent"]),
+        )
+        button.bind("<FocusOut>", on_leave)
+        return button
+
     def _new_page(self, name: str) -> tk.Frame:
-        page = tk.Frame(self.page_host, bg=COLORS["background"])
+        page = tk.Frame(self.page_container, bg=COLORS["background"])
         page.grid(row=0, column=0, sticky="nsew")
         self.pages[name] = page
         return page
@@ -651,7 +833,7 @@ class DeviceGlanceApp:
                 ("Device name", "Hostname"),
             ],
         )
-        hardware.grid(row=3, column=0, sticky="nsew", padx=(0, 7), pady=(0, 8))
+        hardware.grid(row=4, column=0, sticky="nsew", padx=(0, 7), pady=(0, 8))
         network = self._detail_panel(
             page,
             "Network & activity",
@@ -663,7 +845,53 @@ class DeviceGlanceApp:
                 ("Load averages", "System load averages (1, 5, 15 min)"),
             ],
         )
-        network.grid(row=3, column=1, sticky="nsew", padx=(7, 0), pady=(0, 8))
+        network.grid(row=4, column=1, sticky="nsew", padx=(7, 0), pady=(0, 8))
+
+        health = tk.Frame(
+            page,
+            bg=COLORS["panel"],
+            highlightbackground=COLORS["border"],
+            highlightthickness=1,
+        )
+        health.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(2, 12))
+        health.columnconfigure(0, weight=1)
+        tk.Label(
+            health,
+            text="DEVICE HEALTH",
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 8, "bold"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", padx=17, pady=(13, 3))
+        self.overview_health_status = tk.Label(
+            health,
+            text="Waiting for system readings…",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Arial", 12, "bold"),
+            anchor="w",
+        )
+        self.overview_health_status.grid(
+            row=1, column=0, sticky="w", padx=17, pady=(0, 2)
+        )
+        self.overview_health_detail = tk.Label(
+            health,
+            text="Checks available CPU, memory, storage, and battery signals.",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 9),
+            anchor="w",
+            wraplength=620,
+        )
+        self.overview_health_detail.grid(
+            row=2, column=0, sticky="w", padx=17, pady=(0, 13)
+        )
+        self._button(
+            health,
+            text="Review checks",
+            command=lambda: self._show_page("Hardware health"),
+            variant="primary",
+        ).grid(row=1, column=1, rowspan=2, padx=16, pady=12)
 
     def _build_hardware(self) -> None:
         page = self._new_page("Hardware")
@@ -698,6 +926,9 @@ class DeviceGlanceApp:
             page,
             "Display",
             [
+                ("Connected display count", "Display count"),
+                ("Connected displays", "Connected displays"),
+                ("Graphics adapters", "Graphics adapters"),
                 ("Native pixel resolution", "Native pixel resolution"),
                 ("Refresh rate", "Display refresh rate"),
                 ("Frame period", "Display frame period (ms)"),
@@ -706,6 +937,125 @@ class DeviceGlanceApp:
                 ("Pixel response time", "Pixel response time (ms)"),
             ],
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+
+    def _build_software(self) -> None:
+        page = self._new_page("Software & system")
+        for column in range(2):
+            page.columnconfigure(column, weight=1, uniform="software")
+        self._detail_panel(
+            page,
+            "Operating system",
+            [
+                ("Operating system", "Operating system"),
+                ("OS family", "OS family"),
+                ("Release", "OS release"),
+                ("Version / build", "OS version/build"),
+                ("Kernel architecture", "Kernel architecture"),
+                ("Desktop session", "Desktop session"),
+            ],
+        ).grid(row=0, column=0, sticky="nsew", padx=(0, 7), pady=(0, 12))
+        self._detail_panel(
+            page,
+            "Application runtime",
+            [
+                ("Application mode", "Application mode"),
+                ("Executable", "Application executable"),
+                ("Python implementation", "Python implementation"),
+                ("Python version", "Python runtime"),
+                ("Device hostname", "Hostname"),
+                ("Last system scan", "Last updated"),
+            ],
+        ).grid(row=0, column=1, sticky="nsew", padx=(7, 0), pady=(0, 12))
+        self._detail_panel(
+            page,
+            "System activity",
+            [
+                ("Running processes", "Running processes"),
+                ("System uptime", "System uptime"),
+                ("System load averages (1, 5, 15 min)", "System load averages (1, 5, 15 min)"),
+                ("CPU activity", "CPU activity"),
+                ("Memory use", "RAM use percentage"),
+                ("System drive used", "System drive used"),
+            ],
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+
+    def _build_storage_cleaner(self) -> None:
+        page = self._new_page("Storage cleaner")
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(0, weight=1)
+        panel = self._panel(page, "Review user cache usage")
+        panel.grid(row=0, column=0, sticky="nsew")
+        tk.Label(
+            panel,
+            text=(
+                "Shows the largest user-level application cache folders found on this device. "
+                "Select folders to clear; DeviceGlance never removes documents, downloads, "
+                "or general system files."
+            ),
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        ).pack(fill="x", padx=17, pady=(0, 12))
+
+        list_frame = tk.Frame(panel, bg=COLORS["panel"])
+        list_frame.pack(fill="both", expand=True, padx=17, pady=(0, 10))
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.storage_list = ttk.Treeview(
+            list_frame,
+            columns=("size", "location"),
+            show="tree headings",
+            selectmode="extended",
+            height=12,
+        )
+        self.storage_list.heading("#0", text="Cache folder")
+        self.storage_list.heading("size", text="Space used")
+        self.storage_list.heading("location", text="Cache area")
+        self.storage_list.column("#0", width=230, anchor="w")
+        self.storage_list.column("size", width=110, anchor="e")
+        self.storage_list.column("location", width=430, anchor="w")
+        storage_scrollbar = ttk.Scrollbar(
+            list_frame,
+            orient="vertical",
+            command=self.storage_list.yview,
+        )
+        self.storage_list.configure(yscrollcommand=storage_scrollbar.set)
+        self.storage_list.grid(row=0, column=0, sticky="nsew")
+        storage_scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self.storage_status = tk.Label(
+            panel,
+            text="Scan to find user cache folders and see what's using space.",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        )
+        self.storage_status.pack(fill="x", padx=17, pady=(0, 12))
+
+        actions = tk.Frame(panel, bg=COLORS["panel"])
+        actions.pack(fill="x", padx=17, pady=(0, 14))
+        self._button(
+            actions,
+            text="Scan caches",
+            command=self._scan_cache_folders,
+        ).pack(side="left", padx=(0, 8))
+        self._button(
+            actions,
+            text="Clear selected",
+            command=lambda: self._clear_cache_folders(all_folders=False),
+        ).pack(side="left", padx=(0, 8))
+        self._button(
+            actions,
+            text="Clear all listed caches…",
+            command=lambda: self._clear_cache_folders(all_folders=True),
+            variant="primary",
+        ).pack(side="left")
 
     def _build_hardware_health(self) -> None:
         page = self._new_page("Hardware health")
@@ -743,19 +1093,10 @@ class DeviceGlanceApp:
             wraplength=790,
         )
         self.hardware_health_scope.pack(fill="x", padx=17, pady=(0, 12))
-        tk.Button(
+        self._button(
             panel,
             text="Search the web for model-specific support",
             command=self._search_hardware_help,
-            bg=COLORS["panel_alt"],
-            fg=COLORS["text"],
-            activebackground=COLORS["border"],
-            activeforeground=COLORS["text"],
-            bd=0,
-            padx=14,
-            pady=8,
-            cursor="hand2",
-            font=("Arial", 9),
         ).pack(anchor="w", padx=17, pady=(0, 14))
 
     def _build_performance(self) -> None:
@@ -768,6 +1109,7 @@ class DeviceGlanceApp:
             [
                 ("CPU activity", "CPU activity"),
                 ("Memory in use", "RAM used"),
+                ("Memory use", "RAM use percentage"),
                 ("Installed RAM", "RAM total"),
                 ("Available RAM", "RAM available"),
                 ("System load averages (1, 5, 15 min)", "System load averages (1, 5, 15 min)"),
@@ -817,19 +1159,10 @@ class DeviceGlanceApp:
             font=("Arial", 9),
             anchor="w",
         ).pack(side="left", padx=17, pady=13)
-        tk.Button(
+        self._button(
             copy_panel,
             text="Copy IP",
             command=self._copy_ip,
-            bg=COLORS["panel_alt"],
-            fg=COLORS["text"],
-            activebackground=COLORS["border"],
-            activeforeground=COLORS["text"],
-            bd=0,
-            padx=14,
-            pady=7,
-            cursor="hand2",
-            font=("Arial", 9),
         ).pack(side="right", padx=14, pady=9)
         copy_panel.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
@@ -886,6 +1219,26 @@ class DeviceGlanceApp:
             )
             value.pack(side="right", fill="x", expand=True, padx=(10, 0))
             self.wifi_detail_widgets[key] = value
+        tk.Label(
+            details_panel,
+            text=(
+                "Wi-Fi connection details update at startup or when you select "
+                "Refresh. Periodic system scans skip Wi-Fi; radio details and "
+                "diagnostic tests run only when requested."
+            ),
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=300,
+        ).pack(fill="x", padx=17, pady=(8, 0))
+        self.wifi_details_button = self._button(
+            details_panel,
+            text="Refresh Wi-Fi details",
+            command=lambda: self._load_wifi_details(force=True),
+        )
+        self.wifi_details_button.pack(anchor="w", padx=17, pady=(10, 12))
         details_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 7), pady=(0, 12))
 
         checks_panel = self._panel(page, "Connection tests")
@@ -898,19 +1251,11 @@ class DeviceGlanceApp:
             justify="left",
             wraplength=390,
         ).pack(fill="x", padx=17, pady=(0, 10))
-        self.wifi_check_button = tk.Button(
+        self.wifi_check_button = self._button(
             checks_panel,
             text="Run Wi-Fi tests",
             command=self._run_wifi_tests,
-            bg=COLORS["accent"],
-            fg=COLORS["accent_text"],
-            activebackground="#d8ff8d",
-            activeforeground=COLORS["accent_text"],
-            bd=0,
-            padx=14,
-            pady=8,
-            cursor="hand2",
-            font=("Arial", 9, "bold"),
+            variant="primary",
         )
         self.wifi_check_button.pack(anchor="w", padx=17, pady=(0, 10))
         self.wifi_check_output = tk.Label(
@@ -924,19 +1269,10 @@ class DeviceGlanceApp:
             wraplength=400,
         )
         self.wifi_check_output.pack(fill="both", expand=True, padx=17, pady=(0, 10))
-        tk.Button(
+        self._button(
             checks_panel,
             text="Open Wi-Fi settings",
             command=self._open_wifi_settings,
-            bg=COLORS["panel_alt"],
-            fg=COLORS["text"],
-            activebackground=COLORS["border"],
-            activeforeground=COLORS["text"],
-            bd=0,
-            padx=12,
-            pady=7,
-            cursor="hand2",
-            font=("Arial", 8),
         ).pack(anchor="w", padx=17, pady=(0, 13))
         checks_panel.grid(row=0, column=1, sticky="nsew", padx=(7, 0), pady=(0, 12))
 
@@ -964,21 +1300,20 @@ class DeviceGlanceApp:
 
         tk.Label(
             panel,
-            text="Feedback recipient email",
+            text="Send feedback to",
             bg=COLORS["panel"],
             fg=COLORS["muted"],
             font=("Arial", 9),
             anchor="w",
         ).pack(fill="x", padx=18, pady=(0, 5))
-        self.feedback_recipient = tk.Entry(
+        tk.Label(
             panel,
-            bg=COLORS["panel_alt"],
-            fg=COLORS["text"],
-            insertbackground=COLORS["text"],
-            relief="flat",
-            font=("Arial", 10),
-        )
-        self.feedback_recipient.pack(fill="x", padx=18, pady=(0, 13), ipady=7)
+            text=FEEDBACK_EMAIL,
+            bg=COLORS["panel"],
+            fg=COLORS["accent"],
+            font=("Arial", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(0, 13))
 
         form_row = tk.Frame(panel, bg=COLORS["panel"])
         form_row.pack(fill="x", padx=18, pady=(0, 13))
@@ -1031,23 +1366,15 @@ class DeviceGlanceApp:
         )
         self.feedback_message.pack(fill="both", expand=True, padx=18, pady=(0, 13))
 
-        tk.Button(
+        self._button(
             panel,
             text="Open email draft",
             command=self._send_feedback,
-            bg=COLORS["accent"],
-            fg=COLORS["accent_text"],
-            activebackground="#d8ff8d",
-            activeforeground=COLORS["accent_text"],
-            bd=0,
-            padx=15,
-            pady=9,
-            cursor="hand2",
-            font=("Arial", 9, "bold"),
+            variant="primary",
         ).pack(anchor="w", padx=18, pady=(0, 10))
         tk.Label(
             panel,
-            text="Feedback stays on this device until you choose to send it. The app opens your email client with a draft; it has no hosted inbox configured.",
+            text="Feedback stays on this device until you choose to send it. The app opens your email client with a draft addressed to neelninja777@gmail.com.",
             bg=COLORS["panel"],
             fg=COLORS["dim"],
             font=("Arial", 8),
@@ -1099,15 +1426,23 @@ class DeviceGlanceApp:
 
     def _show_page(self, name: str) -> None:
         self.current_page = name
+        for page_name, page in self.pages.items():
+            if page_name == name:
+                page.grid()
+            else:
+                page.grid_remove()
         self.pages[name].tkraise()
+        self.page_canvas.yview_moveto(0)
         subtitles = {
             "Overview": "Live hardware and system health",
             "Hardware health": "Available health signals and safe next steps",
             "Hardware": "Processor, memory, storage, and device identity",
+            "Software & system": "Operating system, runtime, configuration, and activity",
             "Performance": "System-wide activity and resource use",
+            "Storage cleaner": "Review cache folders before removing them",
             "Network": "Local Wi-Fi details and connection status",
             "Wi-Fi diagnostics": "Advanced radio details, safe tests, and recommended fixes",
-            "Review & feedback": "Share a review using your configured feedback inbox",
+            "Review & feedback": "Send feedback to neelninja777@gmail.com",
             "Terms & privacy": "How DeviceGlance works and handles your information",
         }
         self.page_title.configure(text=name)
@@ -1120,9 +1455,6 @@ class DeviceGlanceApp:
                 activebackground=COLORS["panel_alt"],
                 activeforeground=COLORS["accent"],
             )
-        if name == "Wi-Fi diagnostics" and self.report:
-            self._load_wifi_details()
-
     def _open_wifi_settings(self) -> None:
         system = platform.system()
         if system == "Darwin":
@@ -1161,11 +1493,6 @@ class DeviceGlanceApp:
         self.status.set("Opened the operating system's Wi-Fi settings.")
 
     def _send_feedback(self) -> None:
-        recipient = self.feedback_recipient.get().strip()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recipient):
-            self.status.set("Enter a valid feedback inbox email address.")
-            return
-
         message = self.feedback_message.get("1.0", "end-1c").strip()
         if not message:
             self.status.set("Write a message before opening the email draft.")
@@ -1176,7 +1503,7 @@ class DeviceGlanceApp:
 
         category = self.feedback_category.get()
         rating = self.feedback_rating.get()
-        mailto = feedback_mailto(recipient, category, rating, message)
+        mailto = feedback_mailto(category, rating, message)
         try:
             opened = webbrowser.open(mailto)
         except (OSError, webbrowser.Error) as exc:
@@ -1253,7 +1580,7 @@ class DeviceGlanceApp:
         )
         self.status.set("Wi-Fi diagnostic checks completed locally.")
 
-    def _refresh(self) -> None:
+    def _refresh(self, refresh_wifi: bool = True) -> None:
         if self.refreshing:
             return
         if self.refresh_timer is not None:
@@ -1261,7 +1588,6 @@ class DeviceGlanceApp:
             self.refresh_timer = None
 
         self.refreshing = True
-        self.wifi_details_loaded = False
         self.refresh_button.configure(state="disabled", text="Scanning…")
         self.status.set("Reading system metrics locally…")
         screen_resolution = (
@@ -1273,6 +1599,7 @@ class DeviceGlanceApp:
                 report = collect_report(
                     screen_resolution,
                     include_radio_details=False,
+                    include_wifi=refresh_wifi,
                 )
             except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 self.refresh_queue.put(("error", str(exc)))
@@ -1293,21 +1620,31 @@ class DeviceGlanceApp:
         self.refresh_button.configure(state="normal", text="Refresh")
         if kind == "error":
             self.status.set(f"Refresh failed: {payload}")
-            self.refresh_timer = self.root.after(REFRESH_MS, self._refresh)
+            self.refresh_timer = self.root.after(
+                REFRESH_MS, lambda: self._refresh(refresh_wifi=False)
+            )
             return
 
+        if isinstance(payload, dict):
+            for key, value in self.report.items():
+                if key.startswith("Wi-Fi ") and key not in payload:
+                    payload[key] = value
         self.report = payload  # type: ignore[assignment]
+        for key, value in self.wifi_advanced_details.items():
+            if self.report.get(key) == "Open Wi-Fi diagnostics to load":
+                self.report[key] = value
         self._render_report()
         self.status.set(f"Updated locally at {datetime.now().astimezone().strftime('%H:%M:%S')}")
-        self.refresh_timer = self.root.after(REFRESH_MS, self._refresh)
-        if self.current_page == "Wi-Fi diagnostics":
-            self._load_wifi_details()
-
-    def _load_wifi_details(self) -> None:
-        if self.wifi_details_loading or self.wifi_details_loaded:
+        self.refresh_timer = self.root.after(
+            REFRESH_MS, lambda: self._refresh(refresh_wifi=False)
+        )
+    def _load_wifi_details(self, force: bool = False) -> None:
+        if self.wifi_details_loading or (self.wifi_details_loaded and not force):
             return
 
         self.wifi_details_loading = True
+        if self.wifi_details_button:
+            self.wifi_details_button.configure(state="disabled", text="Loading details…")
         self.status.set("Loading advanced Wi-Fi radio details…")
 
         def worker() -> None:
@@ -1329,6 +1666,11 @@ class DeviceGlanceApp:
             return
 
         self.wifi_details_loading = False
+        if self.wifi_details_button:
+            self.wifi_details_button.configure(
+                state="normal",
+                text="Refresh Wi-Fi details" if self.wifi_details_loaded else "Load Wi-Fi details",
+            )
         if kind == "error":
             self.status.set(f"Advanced Wi-Fi details failed: {payload}")
             return
@@ -1337,9 +1679,141 @@ class DeviceGlanceApp:
             return
 
         self.report.update(payload)
+        self.wifi_advanced_details = {
+            key: value
+            for key, value in payload.items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
         self.wifi_details_loaded = True
+        if self.wifi_details_button:
+            self.wifi_details_button.configure(text="Refresh Wi-Fi details")
         self._render_report()
         self.status.set("Advanced Wi-Fi details loaded locally.")
+
+    def _scan_cache_folders(self) -> None:
+        if self.storage_working:
+            return
+        self.storage_working = True
+        self.storage_status.configure(text="Scanning known user cache folders…")
+
+        def worker() -> None:
+            try:
+                folders = storage_cleaner.scan_cache_folders()
+            except OSError as exc:
+                self.storage_queue.put(("error", str(exc)))
+                return
+            self.storage_queue.put(("scan", folders))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(120, self._poll_storage)
+
+    def _clear_cache_folders(self, *, all_folders: bool) -> None:
+        if self.storage_working:
+            return
+        if all_folders:
+            selected = list(self.cache_folders)
+        else:
+            selected = []
+            if self.storage_list is not None:
+                selected = [
+                    self.cache_folders[int(item)]
+                    for item in self.storage_list.selection()
+                    if item.isdigit() and int(item) < len(self.cache_folders)
+                ]
+        if not selected:
+            messagebox.showinfo(
+                "No cache folders selected",
+                "Scan first, then select one or more cache folders to clear.",
+                parent=self.root,
+            )
+            return
+
+        estimate = sum(folder.size_bytes for folder in selected)
+        names = "\n".join(f"• {folder.name}" for folder in selected[:8])
+        if len(selected) > 8:
+            names += f"\n…and {len(selected) - 8} more"
+        confirmed = messagebox.askyesno(
+            "Confirm cache cleanup",
+            (
+                f"Remove the contents of {len(selected)} selected cache folder(s) "
+                f"(about {storage_cleaner.format_size(estimate)})?\n\n"
+                f"{names}\n\n"
+                "This cannot be undone. Apps may recreate cache data."
+            ),
+            icon="warning",
+            parent=self.root,
+        )
+        if not confirmed:
+            return
+
+        self.storage_working = True
+        self.storage_status.configure(text="Clearing selected cache contents…")
+
+        def worker() -> None:
+            try:
+                removed, errors = storage_cleaner.clear_cache_folders(selected)
+                folders = storage_cleaner.scan_cache_folders()
+            except OSError as exc:
+                self.storage_queue.put(("error", str(exc)))
+                return
+            self.storage_queue.put(("cleared", (removed, errors, folders)))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(120, self._poll_storage)
+
+    def _poll_storage(self) -> None:
+        try:
+            kind, payload = self.storage_queue.get_nowait()
+        except queue.Empty:
+            self.root.after(120, self._poll_storage)
+            return
+
+        self.storage_working = False
+        if kind == "error":
+            self.storage_status.configure(text=f"Storage operation failed: {payload}")
+            self.status.set("Storage operation failed.")
+            return
+        if kind == "scan":
+            self.cache_folders = payload  # type: ignore[assignment]
+            self._render_cache_folders()
+            total = sum(folder.size_bytes for folder in self.cache_folders)
+            self.storage_status.configure(
+                text=(
+                    f"Found {len(self.cache_folders)} cache folder(s), "
+                    f"using about {storage_cleaner.format_size(total)}."
+                    if self.cache_folders
+                    else "No non-empty folders were found in the recognized cache locations."
+                )
+            )
+            return
+        if kind == "cleared":
+            removed, errors, folders = payload  # type: ignore[misc]
+            self.cache_folders = folders
+            self._render_cache_folders()
+            status = f"Removed about {storage_cleaner.format_size(removed)} of cache data."
+            if errors:
+                status += f" {len(errors)} item(s) could not be removed."
+                self.status.set("Cache cleanup finished with errors.")
+                self.storage_status.configure(text=f"{status} First error: {errors[0]}")
+            else:
+                self.status.set("Cache cleanup completed.")
+                self.storage_status.configure(text=status)
+
+    def _render_cache_folders(self) -> None:
+        if self.storage_list is None:
+            return
+        self.storage_list.delete(*self.storage_list.get_children())
+        for index, folder in enumerate(self.cache_folders):
+            self.storage_list.insert(
+                "",
+                "end",
+                iid=str(index),
+                text=folder.name,
+                values=(
+                    storage_cleaner.format_size(folder.size_bytes),
+                    str(folder.path),
+                ),
+            )
 
     def _render_report(self) -> None:
         report = self.report
@@ -1408,6 +1882,11 @@ class DeviceGlanceApp:
             text=assessment.get("summary", "Health screening completed."),
             fg=color,
         )
+        if self.overview_health_status:
+            self.overview_health_status.configure(
+                text=assessment.get("summary", "Health screening completed."),
+                fg=color,
+            )
         lines: list[str] = []
         checks = assessment.get("checks")
         if isinstance(checks, list):
@@ -1424,6 +1903,25 @@ class DeviceGlanceApp:
         self.hardware_health_findings.configure(
             text="\n".join(lines) or "No system health checks were available."
         )
+        if self.overview_health_detail:
+            attention_count = (
+                sum(
+                    isinstance(check, dict) and check.get("status") == "ATTENTION"
+                    for check in checks
+                )
+                if isinstance(checks, list)
+                else 0
+            )
+            health_detail = (
+                f"{attention_count} item(s) need attention. Open health checks for safe next steps."
+                if attention_count
+                else "Available CPU, memory, storage, and battery readings are within screening limits."
+                if status == "NO WARNING SIGNALS"
+                else "Some system health readings are unavailable; this is not proof of a hardware issue."
+            )
+            self.overview_health_detail.configure(
+                text=health_detail
+            )
         scope = assessment.get("scope")
         if isinstance(scope, str):
             self.hardware_health_scope.configure(text=scope)

@@ -1,4 +1,7 @@
 import json
+import os
+import queue
+import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stderr
 from io import StringIO
@@ -9,10 +12,95 @@ from unittest.mock import Mock, patch
 import Debug
 import DeviceGlance
 import hardware_diagnostics
+import storage_cleaner
 import wifi_diagnostics
 
 
 class DeviceGlanceHelperTests(unittest.TestCase):
+    def test_routine_refresh_preserves_loaded_advanced_wifi_details(self) -> None:
+        app = DeviceGlance.DeviceGlanceApp.__new__(DeviceGlance.DeviceGlanceApp)
+        app.refresh_queue = queue.Queue()
+        app.refresh_queue.put((
+            "report",
+            {"CPU activity": "3.0%", "Wi-Fi channel": "Open Wi-Fi diagnostics to load"},
+        ))
+        app.refreshing = True
+        app.refresh_button = Mock()
+        app.status = Mock()
+        app.root = Mock()
+        app.root.after.return_value = "timer"
+        app.current_page = "Wi-Fi diagnostics"
+        app.report = {
+            "Wi-Fi IPv4": "192.0.2.10",
+            "Wi-Fi SSID": "Example network",
+            "Wi-Fi channel": "52 (5GHz, 160MHz)",
+        }
+        app.wifi_details_loaded = True
+        app.wifi_details_loading = False
+        app.wifi_advanced_details = {"Wi-Fi channel": "52 (5GHz, 160MHz)"}
+        app._render_report = Mock()
+        app._load_wifi_details = Mock()
+        app.refresh_timer = None
+
+        app._poll_refresh()
+
+        self.assertEqual(
+            app.report["Wi-Fi channel"],
+            "52 (5GHz, 160MHz)",
+        )
+        self.assertEqual(app.report["Wi-Fi IPv4"], "192.0.2.10")
+        self.assertEqual(app.report["Wi-Fi SSID"], "Example network")
+        self.assertTrue(app.wifi_details_loaded)
+        app._load_wifi_details.assert_not_called()
+        app._refresh = Mock()
+        app.root.after.call_args.args[1]()
+        app._refresh.assert_called_once_with(refresh_wifi=False)
+
+    def test_collect_report_can_skip_wifi_collection(self) -> None:
+        with patch("DeviceGlance.wifi_diagnostics.collect_wifi_details") as collector:
+            report = DeviceGlance.collect_report(
+                "1920 × 1080 px",
+                include_wifi=False,
+            )
+
+        collector.assert_not_called()
+        self.assertNotIn("Wi-Fi interface", report)
+
+    def test_display_details_requeries_connected_monitors_on_each_scan(self) -> None:
+        one_display = (
+            "D|\\\\.\\DISPLAY1|1920|1080|True\nG|Adapter One\nR|60",
+            None,
+        )
+        two_displays = (
+            "D|\\\\.\\DISPLAY1|1920|1080|True\n"
+            "D|\\\\.\\DISPLAY2|2560|1440|False\nG|Adapter One\nR|60",
+            None,
+        )
+        with (
+            patch("Debug.platform.system", return_value="Windows"),
+            patch("Debug.command", side_effect=[one_display, two_displays]) as command,
+        ):
+            first = Debug.display_details()
+            second = Debug.display_details()
+
+        self.assertEqual(first["Display count"], "1")
+        self.assertEqual(second["Display count"], "2")
+        self.assertEqual(command.call_count, 2)
+
+    def test_opening_wifi_page_does_not_load_radio_details(self) -> None:
+        app = DeviceGlance.DeviceGlanceApp.__new__(DeviceGlance.DeviceGlanceApp)
+        app.current_page = "Overview"
+        app.pages = {"Wi-Fi diagnostics": Mock()}
+        app.nav_buttons = {}
+        app.page_canvas = Mock()
+        app.page_title = Mock()
+        app.page_subtitle = Mock()
+        app._load_wifi_details = Mock()
+
+        app._show_page("Wi-Fi diagnostics")
+
+        app._load_wifi_details.assert_not_called()
+
     def test_native_cross_platform_compatibility_surface_is_wired(self) -> None:
         android = Path("android/app/src/main/java/com/deviceglance/app/MainActivity.java")
         ios = Path("ios/DeviceGlance/Sources/DeviceGlanceApp.swift")
@@ -37,6 +125,9 @@ class DeviceGlanceHelperTests(unittest.TestCase):
             "getWifiLinkSpeed",
             "getWifiFrequency",
             "getWifiSignalStrength",
+            "getConnectedDisplayCount",
+            "getConnectedDisplays",
+            "getGraphicsAdapters",
         ):
             self.assertIn(method, android_source)
         for method in (
@@ -44,6 +135,9 @@ class DeviceGlanceHelperTests(unittest.TestCase):
             "getRunningProcessCount",
             "getSystemStorage",
             "getWifiPrivateIPAddress",
+            "getConnectedDisplayCount",
+            "getConnectedDisplays",
+            "getGraphicsAdapters",
         ):
             self.assertIn(method, ios_source)
         self.assertIn("showNativeRuntime", web_source)
@@ -52,8 +146,17 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         self.assertIn("system-storage-value", html_source)
         self.assertIn("getUsedDeviceMemory", web_source)
         self.assertIn("getAvailableDeviceMemory", web_source)
+        self.assertIn("getConnectedDisplayCount", web_source)
+        self.assertIn("getConnectedDisplays", web_source)
         self.assertIn("memory-used-value", html_source)
         self.assertIn("memory-available-value", html_source)
+        self.assertIn("connected-display-count-value", html_source)
+        self.assertIn("connected-displays-value", html_source)
+        self.assertIn("graphics-adapters-value", html_source)
+        self.assertIn('textContent = `Install on ${platform}`', web_source)
+        self.assertIn('showInstallGuide({ scroll: false })', web_source)
+        for system in ("iOS", "Android", "macOS", "Windows", "Linux", "ChromeOS"):
+            self.assertIn(f"{system}: [", web_source)
     def test_main_rejects_deprecated_macos_tk_before_creating_window(self) -> None:
         error = StringIO()
         with (
@@ -98,6 +201,32 @@ class DeviceGlanceHelperTests(unittest.TestCase):
             ("2408 × 1506 px", "Built-in Liquid Retina Display"),
         )
 
+    def test_macos_display_report_detects_multiple_displays_and_gpu(self) -> None:
+        profiler_output = """Graphics/Displays:
+
+    Apple M-series:
+      Chipset Model: Apple M-series
+      Displays:
+        Color LCD:
+          Display Type: Built-in Liquid Retina Display
+          Resolution: 2408 x 1506 Retina
+          Main Display: Yes
+        Studio Display:
+          Display Type: LCD
+          Resolution: 5120 x 2880
+          Main Display: No
+"""
+        with (
+            patch("Debug.platform.system", return_value="Darwin"),
+            patch("Debug.command", return_value=(profiler_output, None)),
+            patch("Debug._mac_display_refresh_rate", return_value="60 Hz"),
+        ):
+            details = Debug.display_details()
+
+        self.assertEqual(details["Display count"], "2")
+        self.assertIn("Studio Display (5120 x 2880)", details["Connected displays"])
+        self.assertEqual(details["Graphics adapters"], "Apple M-series")
+
     def test_parse_lines_handles_indented_labels_and_colons_in_values(self) -> None:
         self.assertEqual(
             DeviceGlance.parse_lines(["  Wi-Fi interface: en0", "Address: fe80::1"]),
@@ -122,7 +251,6 @@ class DeviceGlanceHelperTests(unittest.TestCase):
 
     def test_feedback_mailto_encodes_recipient_and_message(self) -> None:
         uri = DeviceGlance.feedback_mailto(
-            "owner+reviews@example.com",
             "Feature request",
             "5 / 5",
             "Please add signal history & export.",
@@ -130,7 +258,7 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         parsed = urlsplit(uri)
 
         self.assertEqual(parsed.scheme, "mailto")
-        self.assertEqual(parsed.path, "owner+reviews@example.com")
+        self.assertEqual(parsed.path, "neelninja777@gmail.com")
         self.assertEqual(
             parse_qs(parsed.query),
             {
@@ -195,6 +323,10 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         self.assertEqual(report["Processor"], "Test CPU")
         self.assertEqual(report["RAM total"], "8.0 GB")
         self.assertEqual(report["RAM available"], "3.0 GB")
+        self.assertEqual(report["RAM use percentage"], "62.5%")
+        self.assertEqual(report["OS family"], DeviceGlance.platform.system())
+        self.assertEqual(report["Python implementation"], DeviceGlance.platform.python_implementation())
+        self.assertIn(report["Application mode"], {"Python source", "Packaged desktop app"})
         self.assertEqual(report["System drive free"], "60.0 GB")
         self.assertEqual(report["Wi-Fi interface"], "en0")
         self.assertEqual(report["Wi-Fi IPv4"], "192.0.2.10")
@@ -205,8 +337,39 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         health = json.loads(report["Hardware health assessment"])
         self.assertIn(health["status"], {"NO WARNING SIGNALS", "ATTENTION"})
 
+    def test_windows_display_parser_keeps_all_connected_displays_and_adapters(self) -> None:
+        displays, refresh, adapters = Debug._parse_windows_display_output(
+            "D|\\\\.\\DISPLAY1|1920|1080|True\n"
+            "D|\\\\.\\DISPLAY2|2560|1440|False\n"
+            "G|Adapter One\nG|Adapter Two\nR|144"
+        )
+
+        self.assertEqual(len(displays), 2)
+        self.assertEqual(displays[1]["Resolution"], "2560 × 1440 px")
+        self.assertEqual(refresh, "144 Hz")
+        self.assertEqual(adapters, ["Adapter One", "Adapter Two"])
+
+    def test_xrandr_parser_keeps_all_connected_displays(self) -> None:
+        displays, refresh = Debug._parse_xrandr_displays(
+            "eDP-1 connected primary 1920x1080+0+0\n"
+            "   1920x1080  60.00*+\n"
+            "HDMI-1 connected 2560x1440+1920+0\n"
+            "   2560x1440  59.95*"
+        )
+
+        self.assertEqual(len(displays), 2)
+        self.assertEqual(displays[0]["Main Display"], "Yes")
+        self.assertEqual(displays[1]["Resolution"], "2560 × 1440 px")
+        self.assertEqual(refresh, "60 Hz")
+
 
 class HardwareDiagnosticsTests(unittest.TestCase):
+    def test_bytes_parser_accepts_commas_in_large_values(self) -> None:
+        self.assertEqual(
+            hardware_diagnostics._bytes_from_text("1,024 MB"),
+            1024 * 1024**2,
+        )
+
     def test_reports_low_storage_memory_and_battery_with_safe_fixes(self) -> None:
         assessment = hardware_diagnostics.evaluate_hardware_health(
             {
@@ -393,6 +556,108 @@ class WifiDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["checks"][2]["status"], "CHECK")
         self.assertTrue(any("DHCP lease" in item for item in result["recommendations"]))
         self.assertTrue(any("DNS" in item for item in result["recommendations"]))
+        self.assertTrue(any("power-cycle" in item for item in result["recommendations"]))
+        self.assertTrue(any("contact the ISP" in item for item in result["recommendations"]))
+
+    @patch("wifi_diagnostics.socket.create_connection")
+    @patch("wifi_diagnostics.socket.getaddrinfo", side_effect=OSError("resolver failed"))
+    @patch("wifi_diagnostics.diagnostics.command", return_value=("reply", None))
+    @patch("wifi_diagnostics.platform.system", return_value="Darwin")
+    def test_dns_specific_recommendation_when_internet_endpoint_is_reachable(
+        self,
+        _system: object,
+        _command: object,
+        _dns: object,
+        connection: object,
+    ) -> None:
+        connection.return_value = nullcontext()
+        result = wifi_diagnostics.run_wifi_diagnostics({
+            "Wi-Fi interface": "en0",
+            "Wi-Fi SSID": "Example",
+            "Wi-Fi IPv4": "192.0.2.10",
+            "Wi-Fi gateway": "192.0.2.1",
+        })
+
+        self.assertTrue(any(
+            "endpoint responded but DNS lookup failed" in item
+            for item in result["recommendations"]
+        ))
+
+    @patch("wifi_diagnostics.socket.create_connection", side_effect=OSError("offline"))
+    @patch("wifi_diagnostics.socket.getaddrinfo")
+    @patch("wifi_diagnostics.diagnostics.command", return_value=("reply", None))
+    @patch("wifi_diagnostics.platform.system", return_value="Darwin")
+    def test_modem_and_isp_recommendation_when_dns_works_but_internet_fails(
+        self,
+        _system: object,
+        _command: object,
+        dns: object,
+        _connection: object,
+    ) -> None:
+        dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        result = wifi_diagnostics.run_wifi_diagnostics({
+            "Wi-Fi interface": "en0",
+            "Wi-Fi SSID": "Example",
+            "Wi-Fi IPv4": "192.0.2.10",
+            "Wi-Fi gateway": "192.0.2.1",
+        })
+
+        self.assertTrue(any(
+            "modem/router Internet or Online light" in item
+            for item in result["recommendations"]
+        ))
+
+
+class StorageCleanerTests(unittest.TestCase):
+    def test_scan_sizes_only_known_folder_contents_and_clear_keeps_symlink_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base = Path(temporary_directory)
+            cache_root = base / "cache"
+            cache_folder = cache_root / "browser"
+            external_folder = base / "outside"
+            cache_folder.mkdir(parents=True)
+            external_folder.mkdir()
+            (cache_folder / "cache.bin").write_bytes(b"cache-data")
+            (external_folder / "important.bin").write_bytes(b"keep-this")
+            os.symlink(external_folder, cache_folder / "external-link")
+
+            folders = storage_cleaner.scan_cache_folders([cache_root])
+
+            self.assertEqual(len(folders), 1)
+            self.assertEqual(folders[0].size_bytes, len(b"cache-data"))
+            removed, errors = storage_cleaner.clear_cache_folders(
+                folders,
+                roots=[cache_root],
+            )
+
+            self.assertEqual(removed, len(b"cache-data"))
+            self.assertEqual(errors, [])
+            self.assertTrue((external_folder / "important.bin").exists())
+            self.assertTrue((cache_folder / "external-link").is_symlink())
+            self.assertEqual(list(cache_folder.iterdir()), [cache_folder / "external-link"])
+
+    def test_clear_rejects_folder_outside_recognized_cache_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base = Path(temporary_directory)
+            allowed_root = base / "cache"
+            outside_folder = base / "documents"
+            allowed_root.mkdir()
+            outside_folder.mkdir()
+            (outside_folder / "important.txt").write_text("keep", encoding="utf-8")
+            selected = storage_cleaner.CacheFolder(
+                outside_folder.name,
+                outside_folder,
+                4,
+            )
+
+            removed, errors = storage_cleaner.clear_cache_folders(
+                [selected],
+                roots=[allowed_root],
+            )
+
+            self.assertEqual(removed, 0)
+            self.assertTrue(errors)
+            self.assertTrue((outside_folder / "important.txt").exists())
 
 
 if __name__ == "__main__":

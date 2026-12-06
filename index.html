@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b1110">
-    <meta name="description" content="A private device dashboard with an installable desktop system monitor.">
+    <meta name="description" content="A private, installable device dashboard for Windows, Linux, Android, iOS, and macOS.">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="DeviceGlance">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,7 +13,7 @@
     <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="./icons/icon-180.png">
     <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js?v=17" defer></script>
+    <script src="./app.js?v=19" defer></script>
   </head>
   <body>
     <div class="page-shell">
@@ -73,7 +73,7 @@
           <a class="download-button" href="./downloads/DeviceGlance-macOS.dmg" download="DeviceGlance-macOS.dmg"><span>Download Mac app · 12.8 MB</span><span aria-hidden="true">↓</span></a>
         </section>
 
-        <section class="install-guide" id="install-guide" aria-live="polite" hidden>
+        <section class="install-guide" id="install-guide" aria-labelledby="guide-title" aria-live="polite" hidden>
           <div class="guide-heading">
             <h2 id="guide-title">Install DeviceGlance</h2>
             <button class="guide-close" id="guide-close" type="button" aria-label="Close install instructions">×</button>
@@ -134,7 +134,7 @@
           </div>
           <p class="health-summary" id="health-summary" role="status" aria-live="polite">Checking available readings…</p>
           <ul class="health-findings" id="health-findings"></ul>
-          <p class="health-scope" id="health-scope">Only metrics exposed by this browser or native app are checked. This is not a hardware self-test.</p>
+          <p class="health-scope" id="health-scope">Only metrics exposed by this browser or native app are checked. This is read-only screening, not hardware repair or a replacement for your ISP or a qualified technician.</p>
           <div class="health-help">
             <a id="health-search-link" href="https://www.google.com/search?q=device+hardware+support+troubleshooting" target="_blank" rel="noopener noreferrer">Search the web for model-specific support</a>
             <span id="health-search-status">An external search opens only when you select the link.</span>
@@ -149,6 +149,7 @@
           <a href="#display">Display</a>
           <a href="#network">Network</a>
           <a href="#power">Power &amp; storage</a>
+          <a href="#feedback">Feedback</a>
         </nav>
 
         <div class="details-grid">
@@ -204,6 +205,9 @@
           <details class="details-panel" id="display">
             <summary class="panel-heading"><span class="section-kicker">04 / SCREEN</span><h2>Display &amp; input</h2></summary>
             <dl class="detail-list">
+              <div><dt>Connected display count</dt><dd id="connected-display-count-value">Not exposed by browser</dd></div>
+              <div><dt>Connected displays</dt><dd id="connected-displays-value">Not exposed by browser</dd></div>
+              <div><dt>Graphics adapters</dt><dd id="graphics-adapters-value">Not exposed by browser</dd></div>
               <div><dt>Screen resolution</dt><dd id="screen-value">Checking…</dd></div>
               <div><dt>Physical pixel resolution (estimated in browser)</dt><dd id="native-pixels-value">Checking…</dd></div>
               <div><dt>Available screen area</dt><dd id="available-screen-value">Checking…</dd></div>
@@ -259,6 +263,42 @@
               </ol>
               <p class="panel-note">DeviceGlance only reads DNS settings and runs the test you request; it never changes network settings. If you enter custom DNS addresses, use ones published by a provider you trust.</p>
             </details>
+            <section class="modem-help" aria-labelledby="modem-help-title">
+              <span class="section-kicker">GUIDED TROUBLESHOOTING</span>
+              <h3 id="modem-help-title">Modem, router &amp; internet help</h3>
+              <p class="panel-note">Answer these questions for safe next steps. The browser cannot read modem lights, contact your ISP, or change network settings.</p>
+              <form id="modem-help-form" class="modem-help-form">
+                <label for="network-scope">
+                  Who is affected?
+                  <select id="network-scope" name="scope">
+                    <option value="one">Only this device</option>
+                    <option value="many">Several or all devices</option>
+                  </select>
+                </label>
+                <label for="connection-symptom">
+                  What is happening?
+                  <select id="connection-symptom" name="symptom">
+                    <option value="offline">Connected to Wi-Fi, but no internet</option>
+                    <option value="wifi">Wi-Fi network is missing or keeps disconnecting</option>
+                    <option value="slow">Connection is slow or intermittent</option>
+                    <option value="service">Only one website or app fails</option>
+                  </select>
+                </label>
+                <label for="modem-light">
+                  Modem/router Internet or Online light
+                  <select id="modem-light" name="light">
+                    <option value="unknown">Not sure / not checked</option>
+                    <option value="normal">Normal / steady</option>
+                    <option value="off">Off</option>
+                    <option value="red">Red or warning</option>
+                    <option value="blinking">Blinking / still starting</option>
+                  </select>
+                </label>
+                <button class="secondary-button" type="submit">Show recommended steps</button>
+              </form>
+              <div id="modem-help-result" class="modem-help-result" role="status" aria-live="polite" hidden></div>
+              <p class="panel-note modem-escalation">Never press the recessed factory-reset button for routine troubleshooting. If equipment is hot, damaged, smells burnt, or remains offline after basic checks, stop and contact your ISP or a qualified technician.</p>
+            </section>
           </details>
 
           <details class="details-panel" id="power">
@@ -275,6 +315,43 @@
           </details>
         </div>
 
+        <section class="feedback-card" id="feedback" aria-labelledby="feedback-title">
+          <div class="feedback-heading">
+            <span class="section-kicker">GET IN TOUCH</span>
+            <h2 id="feedback-title">Send feedback</h2>
+            <p>Your message will be prepared in your email app for <a href="mailto:neelninja777@gmail.com">neelninja777@gmail.com</a>. It is sent only if you choose to send it.</p>
+          </div>
+          <form class="feedback-form" id="feedback-form">
+            <label for="feedback-category">
+              Feedback type
+              <select id="feedback-category" name="category">
+                <option>General feedback</option>
+                <option>Bug report</option>
+                <option>Feature request</option>
+                <option>Review</option>
+              </select>
+            </label>
+            <label for="feedback-rating">
+              Rating
+              <select id="feedback-rating" name="rating">
+                <option>Not rated</option>
+                <option>1 / 5</option>
+                <option>2 / 5</option>
+                <option>3 / 5</option>
+                <option>4 / 5</option>
+                <option>5 / 5</option>
+              </select>
+            </label>
+            <label class="feedback-message" for="feedback-message">
+              Message
+              <textarea id="feedback-message" name="message" maxlength="5000" required placeholder="Tell us what you think or describe an issue."></textarea>
+            </label>
+            <div class="feedback-actions">
+              <button class="download-button feedback-submit" type="submit">Open email draft</button>
+              <span class="feedback-status" id="feedback-status" role="status" aria-live="polite"></span>
+            </div>
+          </form>
+        </section>
       </main>
 
       <footer class="footer">
@@ -317,7 +394,7 @@
             <p>Wi-Fi details can include SSID, BSSID, adapter MAC address, private IP address, gateway, DNS servers, signal, channel, and security mode. Optional tests make one ping to your router, one DNS query for <code>example.com</code> through your configured resolver, and one TCP connection attempt to <code>1.1.1.1:443</code>. Your network operator, DNS resolver, or endpoint may observe connection metadata. The tests do not send passwords or Wi-Fi credentials.</p>
             <p>The website’s optional DNS check contacts <code>example.com</code> to test name resolution and HTTPS connectivity; the Android app resolves the hostname directly. The website does not run this check until you select <strong>Test DNS</strong>. Optional model and troubleshooting searches open Google only after you select a search link; the search may include the model name and warning labels, but not live readings.</p>
             <h2>Exports and feedback</h2>
-            <p>Exported JSON reports are saved by your device and may contain identifying or private network details. Review a report before sharing it. The feedback feature opens an email draft addressed to the recipient you enter. DeviceGlance does not receive or store the draft; if you send it, your email provider and recipient process it under their own policies.</p>
+            <p>Exported JSON reports are saved by your device and may contain identifying or private network details. Review a report before sharing it. Feedback opens an email draft addressed to neelninja777@gmail.com; it is sent only if you choose to send it. DeviceGlance does not receive or store the draft; if you send it, your email provider and recipient process it under their own policies.</p>
             <h2>Hosting and retention</h2>
             <p>When you use a hosted version, its hosting provider and network services may process standard connection metadata, such as your IP address, request time, and requested page, under their own policies. DeviceGlance does not control that processing. Clear browser site data to remove the cached web app; delete exported files or sent email using your device or email provider.</p>
             <h2>Your choices</h2>

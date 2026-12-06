@@ -8,6 +8,8 @@ const appInstallLink = document.querySelector("#app-install-link");
 const copyStatus = document.querySelector("#copy-status");
 const dnsTestButton = document.querySelector("#dns-test-button");
 const dnsTestStatus = document.querySelector("#dns-test-status");
+const modemHelpForm = document.querySelector("#modem-help-form");
+const modemHelpResult = document.querySelector("#modem-help-result");
 const specModelInput = document.querySelector("#spec-model-input");
 const specLookupButton = document.querySelector("#spec-search-button");
 const specLookupResult = document.querySelector("#spec-lookup-result");
@@ -15,6 +17,8 @@ const healthSummary = document.querySelector("#health-summary");
 const healthFindings = document.querySelector("#health-findings");
 const healthSearchLink = document.querySelector("#health-search-link");
 const healthSearchStatus = document.querySelector("#health-search-status");
+const feedbackForm = document.querySelector("#feedback-form");
+const feedbackStatus = document.querySelector("#feedback-status");
 const sessionStartedAt = performance.now();
 let installPrompt = null;
 let batteryManager = null;
@@ -77,6 +81,81 @@ async function runDnsTest() {
   }
 }
 
+function showModemTroubleshooting(event) {
+  event.preventDefault();
+  const formData = new FormData(modemHelpForm);
+  const scope = formData.get("scope");
+  const symptom = formData.get("symptom");
+  const light = formData.get("light");
+  const recommendations = [];
+
+  if (scope === "many") {
+    recommendations.push(
+      "Because several devices are affected, first focus on the modem/router, its WAN connection, or an ISP outage rather than changing settings on this device.",
+      "Check that the modem/router has power and that the coax/fiber/phone line and WAN/Ethernet cables are firmly seated. Do not disconnect fiber connectors.",
+    );
+    if (light === "off" || light === "red") {
+      recommendations.push(
+        "An off/red Internet or Online light can indicate a line, service, or modem problem. Check your ISP's outage/service-status page from mobile data, then contact the ISP if the light stays off/red.",
+      );
+    } else if (light === "blinking") {
+      recommendations.push(
+        "If the modem is still starting, wait several minutes for its Online/Internet light to settle before testing again.",
+      );
+    }
+    recommendations.push(
+      "If there is no outage notice, safely power-cycle the modem/router: unplug power (not the reset pin), wait 30 seconds, reconnect, then allow several minutes for it to reconnect.",
+    );
+  } else {
+    recommendations.push(
+      "Since other devices work, focus on this device: toggle Wi-Fi off/on, reconnect to the intended network, and restart the device.",
+      "Temporarily pause a VPN, proxy, filtering app, or custom DNS setting, then try the DNS test and restore the setting if it made no difference.",
+    );
+  }
+
+  if (symptom === "wifi") {
+    recommendations.push(
+      "Move closer to the router and check whether the network appears on another device. If it is missing everywhere, verify router Wi-Fi is enabled; if only this device cannot see it, check its adapter, airplane mode, and supported band.",
+    );
+  } else if (symptom === "slow") {
+    recommendations.push(
+      "Test near the router and, if available, compare over Ethernet. Pause large downloads and compare another device; a wired test helps separate Wi-Fi signal/interference from the ISP connection.",
+    );
+  } else if (symptom === "service") {
+    recommendations.push(
+      "If other sites work, avoid resetting the modem or changing DNS immediately. Check the affected service's status page and try it on another device/network; the service itself may be unavailable.",
+    );
+  } else if (lastDnsTest?.passed === false) {
+    recommendations.push(
+      "The example.com DNS/HTTPS check failed, but a browser cannot tell whether DNS, a captive portal, VPN/firewall, or upstream service caused it. Restore DNS to Automatic and retry after checking the router.",
+    );
+  } else if (lastDnsTest?.passed === true) {
+    recommendations.push(
+      "The example.com check succeeded, so name resolution and HTTPS worked at that moment. If internet still seems unavailable, check the affected app/site, captive portal, VPN, and another device.",
+    );
+  } else {
+    recommendations.push(
+      "Run the optional DNS test above. A passed test confirms only that example.com was reachable at that moment; it does not prove every internet service is healthy.",
+    );
+  }
+
+  if (light === "normal" && scope === "many") {
+    recommendations.push(
+      "If the Online light is normal but several devices still fail, check router WAN status and any captive-portal/service notice; contact your ISP if its outage page or line test reports a problem.",
+    );
+  }
+
+  modemHelpResult.replaceChildren();
+  const list = document.createElement("ol");
+  for (const recommendation of recommendations) {
+    const item = document.createElement("li");
+    item.textContent = recommendation;
+    list.append(item);
+  }
+  modemHelpResult.append(list);
+  modemHelpResult.hidden = false;
+}
+
 function setText(id, value) {
   const element = document.getElementById(id);
   if (element) {
@@ -92,6 +171,9 @@ function platformInfo() {
   }
   if (/Android/i.test(userAgent) || /Android/i.test(platform)) {
     return "Android";
+  }
+  if (/CrOS/i.test(userAgent)) {
+    return "ChromeOS";
   }
   if (/Windows/i.test(platform) || /Windows/i.test(userAgent)) {
     return "Windows";
@@ -144,28 +226,32 @@ function formatBytes(bytes) {
   return `${amount.toFixed(unit > 0 ? 1 : 0)} ${units[unit]}`;
 }
 
-function showInstallGuide() {
+function showInstallGuide({ scroll = true } = {}) {
   const platform = platformInfo();
   const stepsByPlatform = {
     iOS: [
-      "Open this page in Safari; installation may not work in an in-app browser.",
+      "If you are in another app or browser, open this page in Safari.",
       "Tap Share, choose “Add to Home Screen”, then tap Add.",
     ],
     Android: [
-      "In Chrome, tap the three-dot menu.",
-      "Choose “Install app” or “Add to Home screen”, then confirm.",
+      "Tap the install button above if your browser offers direct installation.",
+      "Otherwise, open the browser menu and choose “Install app” or “Add to Home screen”.",
     ],
     macOS: [
-      "In Safari, choose File → Add to Dock. In Chrome or Edge, use the install icon or browser menu.",
+      "Select the install button above. In Safari, use File → Add to Dock; in Chrome or Edge, use the install icon or browser menu.",
       "Confirm to add DeviceGlance to your Dock or Applications.",
     ],
     Windows: [
-      "In Chrome or Edge, select the install icon in the address bar or open the browser menu.",
-      "Choose “Install DeviceGlance” and confirm.",
+      "Select the install button above if your browser offers direct installation.",
+      "Otherwise, in Edge or Chrome use the install icon in the address bar or the browser menu and choose “Install DeviceGlance”.",
     ],
     Linux: [
-      "In Chrome or Edge, open the browser menu.",
-      "Choose “Install page as app” or “Install DeviceGlance”, then confirm.",
+      "Select the install button above if your browser offers direct installation.",
+      "Otherwise, in a supported Chromium browser open the menu and choose “Install page as app” or “Install DeviceGlance”.",
+    ],
+    ChromeOS: [
+      "Select the install button above if Chrome offers direct installation.",
+      "Otherwise, open the Chrome menu and choose “Install DeviceGlance” or “Create shortcut”, then enable “Open as window”.",
     ],
   };
   const steps = stepsByPlatform[platform] || [
@@ -173,7 +259,7 @@ function showInstallGuide() {
     "Use the browser menu’s Install app or Add to Home Screen option, if available.",
   ];
 
-  installTitle.textContent = `Install on ${platform}`;
+  installTitle.textContent = `Install DeviceGlance on ${platform}`;
   installSteps.replaceChildren(
     ...steps.map((step) => {
       const item = document.createElement("li");
@@ -182,7 +268,9 @@ function showInstallGuide() {
     }),
   );
   installGuide.hidden = false;
-  installGuide.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (scroll) {
+    installGuide.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 }
 
 function setAppInstallLink() {
@@ -206,6 +294,14 @@ async function copyAppInstallLink() {
 }
 
 function setupInstallButton() {
+  const platform = platformInfo();
+  installButton.textContent = `Install on ${platform}`;
+
+  if (window.DeviceGlanceNative) {
+    installButton.hidden = true;
+    return;
+  }
+
   if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) {
     installButton.textContent = "Installed";
     installButton.disabled = true;
@@ -217,21 +313,34 @@ function setupInstallButton() {
       showInstallGuide();
       return;
     }
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    installPrompt = null;
-    installButton.hidden = true;
+    try {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      installPrompt = null;
+      if (outcome === "accepted") {
+        installButton.textContent = "Installed";
+        installButton.disabled = true;
+        installGuide.hidden = true;
+      }
+    } catch (error) {
+      console.error("The browser install prompt could not be opened:", error);
+      showInstallGuide();
+    }
   });
 
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     installPrompt = event;
+    installButton.textContent = `Install on ${platform}`;
   });
   window.addEventListener("appinstalled", () => {
     installPrompt = null;
     installButton.textContent = "Installed";
     installButton.disabled = true;
+    installGuide.hidden = true;
   });
+
+  showInstallGuide({ scroll: false });
 }
 
 async function showDeviceModel() {
@@ -370,9 +479,16 @@ function configurePlatformPresentation(platform = platformInfo()) {
   const showMacDownload = platform === "macOS" && !nativeApp;
 
   downloadBanner.hidden = !showMacDownload;
-  introCopy.textContent = showMacDownload
-    ? "This page is a browser preview. For more complete system, battery, storage, and Wi-Fi readings on Mac, download the native app below and launch it from Applications."
-    : "This browser preview can only show details your device shares. Install it for quick access; system-level readings depend on the operating system and may require a native app.";
+  if (nativeApp) {
+    introCopy.textContent =
+      "DeviceGlance is running in its native app on this device. Available readings depend on the operating system and its privacy controls.";
+  } else if (showMacDownload) {
+    introCopy.textContent =
+      "This browser preview can be installed on your Mac. For additional system readings, download the native macOS app below; device details remain on this device.";
+  } else {
+    introCopy.textContent =
+      `DeviceGlance runs as an installable web app on ${platform}. Install it for quick access; system readings vary with browser and operating-system privacy limits.`;
+  }
 }
 
 function showNetwork() {
@@ -684,6 +800,9 @@ function showDisplayAndHardware() {
   const pixelRatio = window.devicePixelRatio || 1;
   const nativeBridge = window.DeviceGlanceNative;
   const nativePixels = nativeBridge?.getNativePixelResolution?.();
+  const nativeDisplayCount = nativeBridge?.getConnectedDisplayCount?.();
+  const nativeConnectedDisplays = nativeBridge?.getConnectedDisplays?.();
+  const nativeGraphicsAdapters = nativeBridge?.getGraphicsAdapters?.();
   const nativeRefresh = nativeBridge?.getRefreshRate?.();
   const nativeScreenType = nativeBridge?.getScreenType?.();
   const nativeBrightness = nativeBridge?.getPeakBrightnessNits?.();
@@ -718,6 +837,9 @@ function showDisplayAndHardware() {
   setValue("memory-used", nativeMemoryUsed || "Not exposed by browser");
   setValue("memory-available", nativeMemoryAvailable || "Not exposed by browser");
   setValue("touch", touchPoints ? `${touchPoints} touch point${touchPoints === 1 ? "" : "s"}` : "No touch reported");
+  setValue("connected-display-count", nativeDisplayCount || "Not exposed by browser");
+  setValue("connected-displays", nativeConnectedDisplays || "Not exposed by browser");
+  setValue("graphics-adapters", nativeGraphicsAdapters || "Not exposed by browser");
   setValue("screen", `${screen.width} × ${screen.height} CSS px`);
   setValue(
     "native-pixels",
@@ -826,6 +948,24 @@ function updateReportStatus() {
   status.textContent = `Updated ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date())}`;
 }
 
+function feedbackMailto(category, rating, message) {
+  const subject = encodeURIComponent(`DeviceGlance ${category}`);
+  const body = encodeURIComponent(`Type: ${category}\nRating: ${rating}\n\n${message}`);
+  return `mailto:neelninja777@gmail.com?subject=${subject}&body=${body}`;
+}
+
+function openFeedbackDraft(event) {
+  event.preventDefault();
+  if (!feedbackForm.reportValidity()) return;
+
+  const formData = new FormData(feedbackForm);
+  const category = String(formData.get("category") || "General feedback");
+  const rating = String(formData.get("rating") || "Not rated");
+  const message = String(formData.get("message") || "").trim();
+  feedbackStatus.textContent = "Opening your email app. Review the draft before sending.";
+  window.location.href = feedbackMailto(category, rating, message);
+}
+
 function openLegalDisclosureFromHash() {
   const disclosure = document.getElementById(window.location.hash.slice(1));
   if (disclosure instanceof HTMLDetailsElement) {
@@ -889,6 +1029,8 @@ specModelInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") lookupManufacturerSpecs();
 });
 document.querySelector("#export-button").addEventListener("click", exportReport);
+feedbackForm.addEventListener("submit", openFeedbackDraft);
+modemHelpForm.addEventListener("submit", showModemTroubleshooting);
 window.addEventListener("resize", showDisplayAndHardware);
 window.addEventListener("hashchange", openLegalDisclosureFromHash);
 setInterval(updateSessionDuration, 1000);

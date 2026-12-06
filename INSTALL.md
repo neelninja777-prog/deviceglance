@@ -2,8 +2,10 @@
 
 DeviceGlance is a local desktop system monitor built on the existing
 cross-platform collectors in `Debug.py`. It refreshes CPU, RAM, storage,
-Wi-Fi IPv4, battery, uptime, process count, hardware, and OS information
-without sending readings anywhere.
+battery, uptime, process count, hardware, and OS information automatically
+every 10 seconds without sending readings anywhere. Wi-Fi connection details
+are sampled at startup or when you select **Refresh**; recurring scans skip
+Wi-Fi. Advanced radio details and connectivity tests run only when requested.
 
 ## Run from source
 
@@ -28,6 +30,14 @@ macOS app bundles its own Tcl/Tk runtime and does not use the system's Tk 8.5.
 ```bash
 python3 DeviceGlance.py
 ```
+
+For a detailed text snapshot in Terminal on macOS/Linux, run
+`./deviceglance-diagnostics.sh`. On macOS, you can also double-click
+`DeviceGlance-Diagnostics.command`. On Windows, run
+`.\deviceglance-diagnostics.ps1` in PowerShell. These read-only scripts print
+the same platform-aware hardware, performance, battery, storage, display, and
+network details used by the desktop app. The report may include private LAN
+addresses and Wi-Fi network names; review it before sharing.
 
 ## Run tests
 
@@ -69,7 +79,9 @@ the app is permitted to read. System-wide CPU load and other protected
 statistics are not available. Download the APK from the workflow run's
 Artifacts section.
 
-For iPhone and iPad, the native SwiftUI/WebKit app target is in
+Android and iOS restrict general-purpose terminal scripts. Their native apps
+show the platform readings allowed by their operating systems. For iPhone and
+iPad, the native SwiftUI/WebKit app target is in
 `ios/DeviceGlance`. To build it locally, install full Xcode and XcodeGen, then
 run:
 
@@ -97,12 +109,38 @@ IPA here. The PWA remains installable from Safari while signing is configured.
 
 The Android WebView bridge can report model, OS version, architecture, logical
 CPU count, total/used/available memory, battery state, display mode, native
-pixel dimensions, Wi-Fi interface and IPv4 address, gateway, DNS servers, link
-speed, frequency, and signal strength. Android restricts some Wi-Fi identity
+pixel dimensions, OS-reported connected display count and per-display
+resolutions, Wi-Fi interface and IPv4 address, gateway, DNS servers, link
+speed, frequency, and signal strength. Graphics-adapter names are not exposed
+by the mobile APIs used here. Android restricts some Wi-Fi identity
 and process-wide details; those are not reported as if they were available.
 iOS reports the values its APIs expose;
 screen type, peak nits, pixel response time, system CPU load, and process-wide
-statistics are not available to the iOS app.
+statistics are not available to the iOS app. The iOS app also reports the
+display count and resolutions available through UIKit; mobile operating
+systems may restrict external-display and graphics-adapter details.
+
+The website detects the browser's reported platform and opens matching
+installation steps on first visit. The **Install on [device]** button uses the
+browser's native install prompt when available; otherwise it shows the
+platform's manual PWA steps. This website install flow supports modern browsers
+on Windows, Linux/ChromeOS, Android, iOS/iPadOS, and macOS. iOS installation is
+through Safari's Add to Home Screen flow; other browsers may need you to open
+the site in Safari first. PWA availability varies by browser version and
+configuration.
+
+## Compatibility boundaries
+
+The native packages are built for the targets listed above: macOS on the
+macOS runner architecture, 64-bit Windows, Linux x86_64, Android, and iOS.
+These builds are not universal binaries for every CPU, distribution, device,
+or OS version. The browser dashboard can run on other devices with a modern
+browser, but browser privacy restrictions mean it cannot provide every
+system-level statistic. DeviceGlance reports unavailable when a platform
+doesn't expose a value; it does not claim complete support for every device
+or bypass OS privacy/security restrictions. External monitor count and
+resolution update during each desktop refresh and depend on what the OS
+reports.
 
 ## Legal and privacy
 
@@ -116,10 +154,10 @@ distribution.
 The Wi-Fi diagnostics page shows advanced adapter, security, radio, gateway,
 and DNS details. Its opt-in checks perform a single router ping, a DNS lookup,
 and one TCP connection attempt to `1.1.1.1:443`; they do not change settings or
-send credentials. The desktop app loads slower macOS radio details only when
-that page is opened, keeping routine refreshes responsive. SSID, MAC, and
-private IP details may appear in exported reports, so review a report before
-sharing it.
+send credentials. Advanced radio details load only after you press
+**Load/Refresh Wi-Fi details**; entering the page and scheduled system scans do
+not trigger them. SSID, MAC, and private IP details may appear in exported
+reports, so review a report before sharing it.
 
 Display refresh and pixel dimensions are reported when the operating system
 provides them. Browser refresh values are observed animation frame cadence,
@@ -130,3 +168,27 @@ the device does not expose them.
 The Review & feedback page opens an email draft to the inbox address entered
 there. The app has no hosted feedback service, and it does not send anything
 until the user reviews and sends the draft.
+
+## Cache cleaner
+
+The desktop app's Storage cleaner page scans recognized per-user application
+cache locations and displays non-empty folders from largest to smallest. It
+only clears the contents of selected listed folders, after an explicit
+confirmation; it does not target Downloads, documents, or general system
+folders. On Windows, the scan includes browser caches, the user Internet
+cache, and packaged-app `LocalCache` locations. On macOS it scans
+`~/Library/Caches`; on Linux it scans `$XDG_CACHE_HOME` or `~/.cache`.
+Applications may recreate removed caches, and files in use may not be removed.
+Review the listed paths before confirming.
+
+## Optional TestFlight upload
+
+To upload a signed build, manually run the `Build signed iOS IPA` workflow
+with `app-store-connect` as the export method. Enable `Upload to TestFlight`
+only when an App Store Connect API key is configured. In repository Actions
+secrets, configure `APP_STORE_CONNECT_API_KEY_ID`,
+`APP_STORE_CONNECT_ISSUER_ID`, and `APP_STORE_CONNECT_API_PRIVATE_KEY`
+(the complete `.p8` key contents), in addition to the signing secrets above.
+The API key must have permission to upload builds for the app. If upload is
+disabled, the workflow only exports and stores the IPA as an artifact.
+TestFlight processing and availability are managed by App Store Connect.

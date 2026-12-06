@@ -20,6 +20,7 @@ import android.os.Environment;
 import android.os.StatFs;
 import android.os.SystemClock;
 import android.view.Display;
+import android.hardware.display.DisplayManager;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.util.DisplayMetrics;
@@ -357,6 +358,45 @@ public final class MainActivity extends Activity {
                 metrics.widthPixels,
                 metrics.heightPixels
             );
+        }
+
+        @JavascriptInterface
+        public String getConnectedDisplayCount() {
+            DisplayManager manager =
+                (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
+            Display[] displays = manager == null ? null : manager.getDisplays();
+            return displays == null ? "Not reported by Android" : Integer.toString(displays.length);
+        }
+
+        @JavascriptInterface
+        public String getConnectedDisplays() {
+            DisplayManager manager =
+                (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
+            Display[] displays = manager == null ? null : manager.getDisplays();
+            if (displays == null || displays.length == 0) {
+                return "Not reported by Android";
+            }
+            StringBuilder result = new StringBuilder();
+            for (int index = 0; index < displays.length; index++) {
+                Display display = displays[index];
+                DisplayMetrics metrics = new DisplayMetrics();
+                display.getRealMetrics(metrics);
+                if (result.length() > 0) {
+                    result.append("; ");
+                }
+                result.append(display.getName())
+                    .append(" (")
+                    .append(metrics.widthPixels)
+                    .append(" × ")
+                    .append(metrics.heightPixels)
+                    .append(" px)");
+            }
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public String getGraphicsAdapters() {
+            return "Not exposed by Android";
         }
 
         @JavascriptInterface

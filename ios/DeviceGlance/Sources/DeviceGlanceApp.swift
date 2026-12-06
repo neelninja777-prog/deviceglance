@@ -129,6 +129,9 @@ private enum DeviceMetrics {
                 || UIDevice.current.batteryState == .full,
             "getWifiPrivateIPAddress": wifiIPv4Address,
             "getNativePixelResolution": "\(Int(screen.nativeBounds.width)) × \(Int(screen.nativeBounds.height)) px",
+            "getConnectedDisplayCount": String(UIScreen.screens.count),
+            "getConnectedDisplays": connectedDisplays,
+            "getGraphicsAdapters": "Not exposed by iOS",
             "getRefreshRate": "\(screen.maximumFramesPerSecond) Hz",
             "getScreenType": "Not reported by iOS",
             "getPeakBrightnessNits": "Not reported by iOS"
@@ -155,6 +158,13 @@ private enum DeviceMetrics {
         #else
         return "Not reported by iOS"
         #endif
+    }
+
+    private static var connectedDisplays: String {
+        UIScreen.screens.enumerated().map { index, display in
+            let name = display === UIScreen.main ? "Main display" : "External display \(index)"
+            return "\(name) (\(Int(display.nativeBounds.width)) × \(Int(display.nativeBounds.height)) px)"
+        }.joined(separator: "; ")
     }
 
     private static var uptime: String {

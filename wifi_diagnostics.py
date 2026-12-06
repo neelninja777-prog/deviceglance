@@ -410,8 +410,35 @@ def run_wifi_diagnostics(details: dict[str, str]) -> dict[str, object]:
         "Check for a captive portal, VPN/firewall restrictions, router WAN status, or an ISP outage.",
     )
 
-    if not fixes:
+    check_status = {check["name"]: check["status"] for check in checks}
+    if all(status == "PASS" for status in check_status.values()):
         fixes.append(
             "All checks passed. If the connection is still slow, try a less congested channel or move closer to the router."
         )
-    return {"checks": checks, "recommendations": fixes}
+        fixes.append(
+            "The router, DNS, and one internet endpoint responded. If only one website or app fails, check that service's status page and test another device before changing router settings."
+        )
+    else:
+        if check_status.get("Router / gateway") != "PASS":
+            fixes.append(
+                "The device could not confirm a reply from the router. Check Wi-Fi signal and router power; if possible, compare with another device or try Ethernet."
+            )
+        if (
+            check_status.get("DNS resolution") != "PASS"
+            and check_status.get("Internet reachability") == "PASS"
+        ):
+            fixes.append(
+                "The internet endpoint responded but DNS lookup failed. Restore DNS to Automatic on this device; if several devices fail DNS, inspect the router's DNS/WAN status or ask the ISP about its DNS service."
+            )
+        elif (
+            check_status.get("DNS resolution") == "PASS"
+            and check_status.get("Internet reachability") != "PASS"
+        ):
+            fixes.append(
+                "DNS responded but the internet endpoint did not. Check the modem/router Internet or Online light, WAN cable, captive-portal sign-in, and any VPN/firewall; if all devices are affected, check the ISP outage/service status."
+            )
+        fixes.append(
+            "For a safe modem/router power-cycle, unplug power (not the reset pin), wait 30 seconds, reconnect, and allow several minutes for Online/Internet lights to stabilize. If an Online light stays off/red or every device remains offline, contact the ISP with the test results."
+        )
+
+    return {"checks": checks, "recommendations": list(dict.fromkeys(fixes))}

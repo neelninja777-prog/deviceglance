@@ -11,6 +11,11 @@ on:
           - app-store-connect
           - ad-hoc
         default: ad-hoc
+      upload_to_testflight:
+        description: Upload the exported App Store IPA to TestFlight
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,6 +118,48 @@ jobs:
             -archivePath "$RUNNER_TEMP/DeviceGlance.xcarchive" \
             -exportPath "$RUNNER_TEMP/ipa-export" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+      - name: Upload to TestFlight
+        if: inputs.upload_to_testflight
+        shell: bash
+        env:
+          IOS_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          IOS_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          IOS_API_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+          IOS_IPA_PATH: ${{ runner.temp }}/ipa-export
+        run: |
+          set -euo pipefail
+          [[ "$IOS_EXPORT_METHOD" == "app-store-connect" ]] || {
+            echo "TestFlight upload requires the app-store-connect export method." >&2
+            exit 1
+          }
+          test -n "$IOS_API_KEY_ID" || {
+            echo "Missing APP_STORE_CONNECT_API_KEY_ID secret." >&2
+            exit 1
+          }
+          test -n "$IOS_API_ISSUER_ID" || {
+            echo "Missing APP_STORE_CONNECT_ISSUER_ID secret." >&2
+            exit 1
+          }
+          test -n "$IOS_API_PRIVATE_KEY" || {
+            echo "Missing APP_STORE_CONNECT_API_PRIVATE_KEY secret." >&2
+            exit 1
+          }
+          [[ "$IOS_API_KEY_ID" =~ ^[A-Za-z0-9]+$ ]] || {
+            echo "App Store Connect API key ID has an invalid format." >&2
+            exit 1
+          }
+          PRIVATE_KEYS_DIR="$HOME/.appstoreconnect/private_keys"
+          PRIVATE_KEY_PATH="$PRIVATE_KEYS_DIR/AuthKey_${IOS_API_KEY_ID}.p8"
+          mkdir -p "$PRIVATE_KEYS_DIR"
+          printf '%s' "$IOS_API_PRIVATE_KEY" > "$PRIVATE_KEY_PATH"
+          printf 'IOS_API_PRIVATE_KEY_PATH=%s\n' "$PRIVATE_KEY_PATH" >> "$GITHUB_ENV"
+          IPA_PATH="$(find "$IOS_IPA_PATH" -maxdepth 1 -name '*.ipa' -print -quit)"
+          test -n "$IPA_PATH" || {
+            echo "No exported IPA was found for TestFlight upload." >&2
+            exit 1
+          }
+          xcrun altool --upload-app --type ios --file "$IPA_PATH" \
+            --apiKey "$IOS_API_KEY_ID" --apiIssuer "$IOS_API_ISSUER_ID"
       - name: Upload signed IPA
         uses: actions/upload-artifact@v4
         with:
@@ -129,6 +176,9 @@ jobs:
           fi
           if [ -n "${IOS_PROVISIONING_PROFILE_PATH:-}" ] && [ -f "$IOS_PROVISIONING_PROFILE_PATH" ]; then
             rm "$IOS_PROVISIONING_PROFILE_PATH"
+          fi
+          if [ -n "${IOS_API_PRIVATE_KEY_PATH:-}" ] && [ -f "$IOS_API_PRIVATE_KEY_PATH" ]; then
+            rm "$IOS_API_PRIVATE_KEY_PATH"
           fi
           for file in "${IOS_CERTIFICATE_PATH:-}" "${IOS_PROFILE_TEMP_PATH:-}" "${IOS_PROFILE_PLIST_PATH:-}"; do
             if [ -n "$file" ] && [ -f "$file" ]; then

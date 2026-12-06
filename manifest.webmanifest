@@ -2,7 +2,7 @@
   "id": "./",
   "name": "DeviceGlance — System Snapshot",
   "short_name": "DeviceGlance",
-  "description": "A private, installable dashboard for device and browser information.",
+  "description": "A private, installable device dashboard for Windows, Linux, Android, iOS, and macOS.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

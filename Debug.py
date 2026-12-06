@@ -539,6 +539,117 @@ def _parse_macos_display_output(output: str) -> tuple[str, str]:
     return resolution, display_type
 
 
+def _parse_macos_displays(output: str) -> list[dict[str, str]]:
+    displays: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in output.splitlines():
+        name_match = re.match(r"^ {8}([^:\n]+):\s*$", line)
+        if name_match:
+            if current is not None and (
+                "Resolution" in current or "Display Type" in current
+            ):
+                displays.append(current)
+            current = {"Name": name_match.group(1).strip()}
+            continue
+        if current is None:
+            continue
+        for label in ("Resolution", "Display Type", "Main Display", "Chipset Model"):
+            match = re.match(rf"^\s+{re.escape(label)}:\s*(.+?)\s*$", line)
+            if match:
+                current[label] = match.group(1)
+                break
+    if current is not None and (
+        "Resolution" in current or "Display Type" in current
+    ):
+        displays.append(current)
+    return displays
+
+
+def _parse_macos_graphics_adapters(output: str) -> list[str]:
+    adapters: list[str] = []
+    current_adapter: str | None = None
+    for line in output.splitlines():
+        name_match = re.match(r"^ {4}([^:\n]+):\s*$", line)
+        if name_match:
+            current_adapter = name_match.group(1).strip()
+            continue
+        chipset_match = re.match(r"^ {6}Chipset Model:\s*(.+?)\s*$", line)
+        if chipset_match and current_adapter:
+            adapter = chipset_match.group(1)
+            if adapter not in adapters:
+                adapters.append(adapter)
+    return adapters
+
+
+def _parse_windows_display_output(output: str) -> tuple[list[dict[str, str]], str, list[str]]:
+    displays: list[dict[str, str]] = []
+    adapters: list[str] = []
+    refresh_rate = "Not reported by OS"
+    for line in output.splitlines():
+        parts = line.split("|")
+        if parts[0] == "D" and len(parts) == 5:
+            _, name, width, height, primary = parts
+            if width.isdigit() and height.isdigit() and int(width) and int(height):
+                displays.append({
+                    "Name": name,
+                    "Resolution": f"{width} × {height} px",
+                    "Main Display": "Yes" if primary.lower() == "true" else "No",
+                })
+        elif parts[0] == "G" and len(parts) == 2 and parts[1]:
+            adapters.append(parts[1])
+        elif parts[0] == "R" and len(parts) == 2:
+            try:
+                rate = float(parts[1])
+            except ValueError:
+                continue
+            if rate > 0:
+                refresh_rate = f"{rate:g} Hz"
+    return displays, refresh_rate, adapters
+
+
+def _parse_xrandr_displays(output: str) -> tuple[list[dict[str, str]], str]:
+    displays: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    refresh_rate = "Not reported by OS"
+    for line in output.splitlines():
+        connected = re.match(
+            r"^(\S+)\s+connected(?:\s+(primary))?(?:\s+(\d+)x(\d+)"
+            r"\+[-\d]+\+[-\d]+)?",
+            line,
+        )
+        if connected:
+            current = {"Name": connected.group(1)}
+            if connected.group(2):
+                current["Main Display"] = "Yes"
+            if connected.group(3) and connected.group(4):
+                current["Resolution"] = (
+                    f"{connected.group(3)} × {connected.group(4)} px"
+                )
+            displays.append(current)
+            continue
+        if current is None:
+            continue
+        mode = re.match(r"^\s+\d+x\d+\s+([\d.]+)\*+", line)
+        if mode and refresh_rate == "Not reported by OS":
+            refresh_rate = f"{float(mode.group(1)):g} Hz"
+    return displays, refresh_rate
+
+
+def _parse_lspci_graphics(output: str) -> list[str]:
+    adapters: list[str] = []
+    for line in output.splitlines():
+        match = re.match(
+            r'^\S+\s+"(?:VGA compatible controller|3D controller|Display controller)"'
+            r'(?:\s+\[[^]]+\])?:\s+"([^"]+)"(?:\s+"([^"]+)")?',
+            line,
+        )
+        if match:
+            name = " ".join(part for part in match.groups() if part)
+            if name not in adapters:
+                adapters.append(name)
+    return adapters
+
+
 def _mac_display_refresh_rate() -> str:
     try:
         core_graphics = ctypes.CDLL(
@@ -564,9 +675,11 @@ def _mac_display_refresh_rate() -> str:
     return f"{rate:g} Hz" if rate > 0 else "Not reported by OS"
 
 
-@lru_cache(maxsize=1)
 def display_details() -> dict[str, str]:
     details = {
+        "Display count": "Not reported by OS",
+        "Connected displays": "Not reported by OS",
+        "Graphics adapters": "Not reported by OS",
         "Native pixel resolution": "Not reported by OS",
         "Display refresh rate": "Not reported by OS",
         "Display frame period (ms)": "Not reported by OS",
@@ -578,51 +691,99 @@ def display_details() -> dict[str, str]:
     if system == "Darwin":
         output, error = command(["system_profiler", "SPDisplaysDataType"])
         if output:
-            details["Native pixel resolution"], details["Screen type"] = (
-                _parse_macos_display_output(output)
-            )
+            displays = _parse_macos_displays(output)
+            if displays:
+                details["Display count"] = str(len(displays))
+                details["Connected displays"] = "; ".join(
+                    f"{display['Name']} ({display.get('Resolution', 'resolution unavailable')})"
+                    for display in displays
+                )
+                primary = next(
+                    (display for display in displays if display.get("Main Display") == "Yes"),
+                    displays[0],
+                )
+                details["Native pixel resolution"] = primary.get(
+                    "Resolution", "Not reported by OS"
+                )
+                details["Screen type"] = primary.get(
+                    "Display Type", "Not reported by OS"
+                )
+            else:
+                details["Native pixel resolution"], details["Screen type"] = (
+                    _parse_macos_display_output(output)
+                )
+                details["Display count"] = "Not reported by OS"
+                details["Connected displays"] = details["Native pixel resolution"]
+            adapters = _parse_macos_graphics_adapters(output)
+            if adapters:
+                details["Graphics adapters"] = "; ".join(adapters)
         else:
             details["Native pixel resolution"] = f"Unavailable ({error})"
             details["Screen type"] = f"Unavailable ({error})"
+            details["Connected displays"] = f"Unavailable ({error})"
         details["Display refresh rate"] = _mac_display_refresh_rate()
     elif system == "Windows":
         script = (
-            "$m = Get-CimInstance Win32_VideoController | Select-Object -First 1; "
-            "'{0}|{1}|{2}' -f $m.CurrentHorizontalResolution, "
-            "$m.CurrentVerticalResolution, $m.CurrentRefreshRate"
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "[System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "
+            "'D|{0}|{1}|{2}|{3}' -f $_.DeviceName, $_.Bounds.Width, "
+            "$_.Bounds.Height, $_.Primary }; "
+            "Get-CimInstance Win32_VideoController | ForEach-Object { "
+            "if ($_.Name) { 'G|{0}' -f $_.Name }; "
+            "if ($_.CurrentRefreshRate -gt 0) { 'R|{0}' -f $_.CurrentRefreshRate } }"
         )
         output, error = command(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
         )
         if output:
-            values = output.split("|")
-            if len(values) == 3:
-                width, height, rate = values
-                if width.isdigit() and height.isdigit() and int(width) and int(height):
-                    details["Native pixel resolution"] = f"{width} × {height} px"
-                try:
-                    refresh_rate = float(rate)
-                except ValueError:
-                    refresh_rate = 0
-                if refresh_rate > 0:
-                    details["Display refresh rate"] = f"{refresh_rate:g} Hz"
+            displays, refresh_rate, adapters = _parse_windows_display_output(output)
+            if displays:
+                details["Display count"] = str(len(displays))
+                details["Connected displays"] = "; ".join(
+                    f"{display['Name']} ({display['Resolution']})"
+                    for display in displays
+                )
+                primary = next(
+                    (display for display in displays if display.get("Main Display") == "Yes"),
+                    displays[0],
+                )
+                details["Native pixel resolution"] = primary["Resolution"]
+            details["Display refresh rate"] = refresh_rate
+            if adapters:
+                details["Graphics adapters"] = "; ".join(dict.fromkeys(adapters))
         elif error:
             details["Native pixel resolution"] = f"Unavailable ({error})"
+            details["Connected displays"] = f"Unavailable ({error})"
             details["Display refresh rate"] = f"Unavailable ({error})"
     elif system == "Linux":
         output, error = command(["xrandr", "--current"])
         if output:
-            match = re.search(
-                r"^\s*(\d+)x(\d+)\s+([\d.]+)\*", output, re.MULTILINE
-            )
-            if match:
-                details["Native pixel resolution"] = (
-                    f"{match.group(1)} × {match.group(2)} px"
+            displays, refresh_rate = _parse_xrandr_displays(output)
+            if displays:
+                details["Display count"] = str(len(displays))
+                details["Connected displays"] = "; ".join(
+                    f"{display['Name']} ({display.get('Resolution', 'resolution unavailable')})"
+                    for display in displays
                 )
-                details["Display refresh rate"] = f"{float(match.group(3)):g} Hz"
+                primary = next(
+                    (display for display in displays if display.get("Main Display") == "Yes"),
+                    displays[0],
+                )
+                details["Native pixel resolution"] = primary.get(
+                    "Resolution", "Not reported by OS"
+                )
+            details["Display refresh rate"] = refresh_rate
         elif error:
             details["Native pixel resolution"] = f"Unavailable ({error})"
+            details["Connected displays"] = f"Unavailable ({error})"
             details["Display refresh rate"] = f"Unavailable ({error})"
+        adapters, adapter_error = command(["lspci", "-mm"])
+        if adapters:
+            graphics = _parse_lspci_graphics(adapters)
+            if graphics:
+                details["Graphics adapters"] = "; ".join(graphics)
+        elif adapter_error and "not installed" not in adapter_error:
+            details["Graphics adapters"] = f"Unavailable ({adapter_error})"
     refresh_match = re.fullmatch(r"([\d.]+)\s*Hz", details["Display refresh rate"])
     if refresh_match:
         rate = float(refresh_match.group(1))
