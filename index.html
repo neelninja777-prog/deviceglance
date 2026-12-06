@@ -13,7 +13,7 @@
     <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="./icons/icon-180.png">
     <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js?v=23" defer></script>
+    <script src="./app.js?v=24" defer></script>
   </head>
   <body>
     <div class="page-shell">
@@ -176,9 +176,14 @@
                 <option value="ubuntu">Ubuntu Linux</option>
                 <option value="debian">Debian Linux</option>
                 <option value="fedora">Fedora Linux</option>
+                <option value="other">Other</option>
               </select>
             </label>
             <button class="secondary-button" id="load-os-lifecycle-button" type="button">Load lifecycle data online</button>
+            <label for="os-support-custom-product" id="os-support-custom-product-label" hidden>
+              Other OS family product slug
+              <input id="os-support-custom-product" type="text" maxlength="64" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. chromeos">
+            </label>
             <label for="os-support-release">
               Installed OS release
               <select id="os-support-release" disabled>
@@ -193,7 +198,7 @@
             <a id="device-lifecycle-link" href="https://support.google.com/android/" target="_blank" rel="noopener noreferrer">Check device-model support</a>
             <a id="os-lifecycle-source-link" href="https://endoflife.date/" target="_blank" rel="noopener noreferrer">Lifecycle data source</a>
           </div>
-          <p class="panel-note">The optional lookup contacts endoflife.date and sends only the selected OS family. It does not send your device model or installed version. Select the exact release yourself; browser apps may not expose it automatically. Lifecycle data is community-maintained and can miss edition, carrier, region, extended-support, or device-specific details; confirm with the manufacturer. Device model discontinuation is separate from OS-release support. If you choose the model-search link, it sends the reported model name to Google only when you click it. DeviceGlance never installs updates.</p>
+          <p class="panel-note">The optional lookup contacts endoflife.date and sends only the selected OS family. For Other, enter the family’s endoflife.date product slug (for example, chromeos); it is sent only when you select Load lifecycle data online. DeviceGlance does not send your device model or installed version to that service. Select the exact release yourself; browser apps may not expose it automatically. Lifecycle data is community-maintained and can miss edition, carrier, region, extended-support, or device-specific details; confirm with the manufacturer. Device model discontinuation is separate from OS-release support. If you choose the model-search link, it sends the reported model name to Google only when you click it. DeviceGlance never installs updates.</p>
         </section>
 
         <section class="health-card wireguard-card" id="wireguard-panel" aria-labelledby="wireguard-title" hidden>
@@ -480,7 +485,7 @@
             <h2>Exports and feedback</h2>
             <p>Exported JSON reports are saved by your device and may contain identifying or private network details. Review a report before sharing it. Feedback opens an email draft addressed to neelninja777@gmail.com; it is sent only if you choose to send it. DeviceGlance does not receive or store the draft; if you send it, your email provider and recipient process it under their own policies.</p>
             <h2>OS lifecycle lookup</h2>
-            <p>The OS lifecycle lookup is optional and runs only when you request it. It contacts endoflife.date with the OS family you selected; DeviceGlance does not send your device model or installed version to that service. The returned data is community-maintained, may be incomplete, and should be confirmed with the OS or device manufacturer. If available, the optional model-support search opens Google and includes the reported model name only after you select it; it does not include your diagnostic report.</p>
+            <p>The OS lifecycle lookup is optional and runs only when you request it. It contacts endoflife.date with the OS family you selected; if you choose Other, the custom product slug is sent instead. DeviceGlance does not send your device model or installed version to that service. The returned data is community-maintained, may be incomplete, and should be confirmed with the OS or device manufacturer. If available, the optional model-support search opens Google and includes the reported model name only after you select it; it does not include your diagnostic report.</p>
             <h2>Hosting and retention</h2>
             <p>When you use a hosted version, its hosting provider and network services may process standard connection metadata, such as your IP address, request time, and requested page, under their own policies. DeviceGlance does not control that processing. Clear browser site data to remove the cached web app; delete exported files or sent email using your device or email provider.</p>
             <h2>Your choices</h2>

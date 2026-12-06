@@ -14,3 +14,4 @@ android/**/build/
 
 ios/DeviceGlance/DeviceGlance.xcodeproj/
 ios/DeviceGlance/Resources/Web/
+ios/DeviceGlance/Dependencies/

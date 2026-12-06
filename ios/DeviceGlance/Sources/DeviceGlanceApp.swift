@@ -488,18 +488,16 @@ private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler,
         requestId: String,
         webView: WKWebView
     ) {
-        let products: Set<String> = [
-            "android", "ios", "macos", "windows", "ubuntu", "debian", "fedora"
-        ]
         guard let product = payload["product"] as? String,
-              products.contains(product),
+              product.utf8.count <= 64,
+              product.range(of: #"^[a-z0-9]+(?:-[a-z0-9]+)*$"#, options: .regularExpression) != nil,
               let url = URL(
                 string: "https://endoflife.date/api/v1/products/\(product)"
               )
         else {
             respond(
                 to: requestId,
-                with: ["ok": false, "error": "Unsupported operating-system family."],
+                with: ["ok": false, "error": "Invalid operating-system family product slug."],
                 in: webView
             )
             return

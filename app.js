@@ -30,6 +30,8 @@ const snapshotStatus = document.querySelector("#snapshot-status");
 const snapshotList = document.querySelector("#snapshot-list");
 const snapshotDetail = document.querySelector("#snapshot-detail");
 const osSupportProduct = document.querySelector("#os-support-product");
+const osSupportCustomProductLabel = document.querySelector("#os-support-custom-product-label");
+const osSupportCustomProduct = document.querySelector("#os-support-custom-product");
 const osSupportRelease = document.querySelector("#os-support-release");
 const loadOsLifecycleButton = document.querySelector("#load-os-lifecycle-button");
 const checkOsSupportButton = document.querySelector("#check-os-support-button");
@@ -75,6 +77,7 @@ const osLifecycleProducts = new Set([
   "debian",
   "fedora",
 ]);
+const lifecycleProductSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const osUpdateLinks = {
   android: "https://support.google.com/android/answer/7680439?hl=en",
   ios: "https://support.apple.com/en-us/118575",
@@ -114,7 +117,18 @@ function reportedOsVersion() {
 }
 
 function setOsSupportProduct(product) {
+  if (product === "other") {
+    osSupportProduct.value = product;
+    osSupportCustomProductLabel.hidden = false;
+    osUpdateLink.hidden = true;
+    deviceLifecycleLink.hidden = true;
+    updateCustomLifecycleSource();
+    return;
+  }
   if (!osLifecycleProducts.has(product)) return;
+  osSupportCustomProductLabel.hidden = true;
+  osUpdateLink.hidden = false;
+  deviceLifecycleLink.hidden = false;
   osSupportProduct.value = product;
   osUpdateLink.href = osUpdateLinks[product];
   osLifecycleSourceLink.href = `https://endoflife.date/${product}`;
@@ -127,6 +141,25 @@ function setOsSupportProduct(product) {
   deviceLifecycleLink.textContent = specificModel
     ? "Search manufacturer support for this model"
     : "Open OS/device support information";
+}
+
+function selectedOsLifecycleProduct() {
+  if (osSupportProduct.value !== "other") {
+    return osLifecycleProducts.has(osSupportProduct.value)
+      ? osSupportProduct.value
+      : null;
+  }
+  const product = osSupportCustomProduct.value.trim().toLowerCase();
+  return product.length <= 64 && lifecycleProductSlugPattern.test(product)
+    ? product
+    : null;
+}
+
+function updateCustomLifecycleSource() {
+  const product = selectedOsLifecycleProduct();
+  osLifecycleSourceLink.href = product
+    ? `https://endoflife.date/${encodeURIComponent(product)}`
+    : "https://endoflife.date/";
 }
 
 function detectedReleaseName(product) {
@@ -838,9 +871,11 @@ wireGuardForgetButton.addEventListener("click", () => {
 });
 
 async function loadOsLifecycle() {
-  const product = osSupportProduct.value;
-  if (!osLifecycleProducts.has(product)) {
-    osSupportStatus.textContent = "Choose a supported operating-system family.";
+  const product = selectedOsLifecycleProduct();
+  if (!product) {
+    osSupportStatus.textContent = osSupportProduct.value === "other"
+      ? "Enter a valid product slug using letters, numbers, and hyphens."
+      : "Choose an operating-system family.";
     return;
   }
   loadOsLifecycleButton.disabled = true;
@@ -869,6 +904,9 @@ async function loadOsLifecycle() {
       } finally {
         window.clearTimeout(timeout);
       }
+    }
+    if (result?.ok === false) {
+      throw new Error(result.error || "Lifecycle service rejected the request.");
     }
     const data = result.result || result;
     if (!Array.isArray(data.releases) || data.releases.length === 0) {
@@ -1529,6 +1567,15 @@ osSupportProduct.addEventListener("change", () => {
   osSupportRelease.disabled = true;
   checkOsSupportButton.disabled = true;
   setOsSupportProduct(osSupportProduct.value);
+  osSupportStatus.textContent =
+    "No network request is made until you select Load lifecycle data online.";
+});
+osSupportCustomProduct.addEventListener("input", () => {
+  osLifecycleData = null;
+  osSupportRelease.replaceChildren(new Option("Load version list first", ""));
+  osSupportRelease.disabled = true;
+  checkOsSupportButton.disabled = true;
+  updateCustomLifecycleSource();
   osSupportStatus.textContent =
     "No network request is made until you select Load lifecycle data online.";
 });

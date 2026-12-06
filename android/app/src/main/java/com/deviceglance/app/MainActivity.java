@@ -44,7 +44,6 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URL;
 import java.net.UnknownHostException;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -349,13 +348,11 @@ public final class MainActivity extends Activity {
         private static JSONObject loadOsLifecycle(JSONObject arguments)
             throws IOException, org.json.JSONException {
             String product = arguments.optString("product", "");
-            Set<String> products = new HashSet<>(Arrays.asList(
-                "android", "ios", "macos", "windows", "ubuntu", "debian", "fedora"
-            ));
-            if (!products.contains(product)) {
+            if (product.length() > 64
+                || !product.matches("[a-z0-9]+(?:-[a-z0-9]+)*")) {
                 return new JSONObject()
                     .put("ok", false)
-                    .put("error", "Unsupported operating-system family.");
+                    .put("error", "Invalid operating-system family product slug.");
             }
 
             HttpsURLConnection connection = (HttpsURLConnection) new URL(

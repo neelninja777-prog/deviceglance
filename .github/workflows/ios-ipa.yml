@@ -43,6 +43,8 @@ jobs:
           go-version: "1.19.x"
       - name: Prepare dashboard resources
         run: sh ios/DeviceGlance/prepare-web-assets.sh
+      - name: Prepare WireGuard package
+        run: sh ios/DeviceGlance/prepare-wireguardkit.sh
       - name: Generate Xcode project
         run: xcodegen generate --spec ios/DeviceGlance/project.yml --project ios/DeviceGlance
       - name: Import distribution certificate and provisioning profile

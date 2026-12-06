@@ -549,7 +549,8 @@ a {
   font-weight: 600;
 }
 
-.os-support-controls select {
+.os-support-controls select,
+.os-support-controls input {
   min-height: 40px;
   padding: 0 10px;
   border: 1px solid var(--stroke);
@@ -557,6 +558,14 @@ a {
   background: #0a1422;
   color: #edf5ff;
   font: inherit;
+}
+
+.os-support-controls label[hidden] {
+  display: none;
+}
+
+#os-support-custom-product-label:not([hidden]) {
+  grid-column: 1 / -1;
 }
 
 .os-support-controls select:disabled {

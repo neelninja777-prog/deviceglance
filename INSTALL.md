@@ -51,10 +51,11 @@ diagnostics.
 
 **OS updates & end of support** includes official update links and an optional
 on-demand lifecycle lookup. It contacts endoflife.date only after the user
-selects **Load lifecycle data online**, sending the selected OS family but not
-the device model or installed release. The user selects the release; where a
-mobile native API reports its release, DeviceGlance can preselect it. Lifecycle
-records are community-maintained, may not cover editions/carriers/device
+selects **Load lifecycle data online**, sending the selected OS family or, for
+**Other**, the entered endoflife.date product slug. It does not send the device
+model or installed release. The user selects the release; where a mobile native
+API reports its release, DeviceGlance can preselect it. Lifecycle records are
+community-maintained, may not cover editions/carriers/device
 models, and should be confirmed with the OS or device manufacturer. DeviceGlance
 does not install updates or assert that a device model is discontinued unless
 the manufacturer confirms it.
@@ -93,6 +94,10 @@ separate provisioning profile for the `com.deviceglance.ios.packet-tunnel`
 Network Extension. The signed-IPA workflow expects this extension profile in
 the `IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_BASE64` GitHub Actions secret; both
 profiles must include the Network Extension capability for your Apple team.
+Before generating the iOS Xcode project locally, run
+`sh ios/DeviceGlance/prepare-wireguardkit.sh`; this fetches the pinned upstream
+WireGuardKit revision and applies a local SwiftPM manifest-version compatibility
+adjustment.
 
 ## Run from source
 

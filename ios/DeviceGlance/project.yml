@@ -9,8 +9,7 @@ settings:
     APP_BUNDLE_IDENTIFIER: com.deviceglance.ios
 packages:
   WireGuardKit:
-    url: https://git.zx2c4.com/wireguard-apple
-    revision: 2fec12a6e1f6e3460b6ee483aa00ad29cddadab1
+    path: Dependencies/wireguard-apple
 targets:
   DeviceGlance:
     type: application
