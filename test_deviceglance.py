@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import Debug
 import DeviceGlance
 import hardware_diagnostics
+import local_ai
 import security_diagnostics
 import snapshot_store
 import storage_cleaner
@@ -407,6 +408,46 @@ class SnapshotStoreTests(unittest.TestCase):
                 snapshot_store.save_snapshot({}, database)
             with self.assertRaises(ValueError):
                 snapshot_store.save_snapshot({"RAM": 16}, database)  # type: ignore[dict-item]
+
+
+class LocalAITests(unittest.TestCase):
+    @patch("local_ai.http.client.HTTPConnection")
+    def test_sends_current_report_to_loopback_only(self, connection_factory: Mock) -> None:
+        connection = connection_factory.return_value
+        connection.getresponse.return_value.status = 200
+        connection.getresponse.return_value.read.return_value = (
+            b'{"response":"Check the router status."}'
+        )
+
+        answer = local_ai.answer_question(
+            {"Device model": "Test Laptop", "Wi-Fi IPv4": "192.0.2.10"},
+            "Why is my connection slow?",
+        )
+
+        self.assertEqual(answer, "Check the router status.")
+        connection_factory.assert_called_once_with("127.0.0.1", 11434, timeout=90)
+        args, kwargs = connection.request.call_args
+        request_payload = json.loads(kwargs["body"])
+        self.assertEqual(args[:2], ("POST", "/api/generate"))
+        self.assertEqual(request_payload["model"], "llama3.2")
+        self.assertIn("192.0.2.10", request_payload["prompt"])
+        self.assertIn("Why is my connection slow?", request_payload["prompt"])
+        connection.close.assert_called_once()
+
+    @patch("local_ai.http.client.HTTPConnection")
+    def test_reports_unavailable_local_model_without_fallback(self, connection_factory: Mock) -> None:
+        connection_factory.return_value.request.side_effect = OSError("refused")
+
+        with self.assertRaisesRegex(local_ai.LocalAIError, "127.0.0.1:11434"):
+            local_ai.answer_question({"Device model": "Test Laptop"}, "Explain the CPU reading.")
+
+        connection_factory.return_value.close.assert_called_once()
+
+    def test_rejects_empty_or_oversized_questions(self) -> None:
+        with self.assertRaises(ValueError):
+            local_ai.answer_question({"Device model": "Test"}, " ")
+        with self.assertRaises(ValueError):
+            local_ai.answer_question({"Device model": "Test"}, "x" * 1201)
 
 
 class SecurityDiagnosticsTests(unittest.TestCase):

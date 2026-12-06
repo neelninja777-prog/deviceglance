@@ -28,6 +28,17 @@ operating-system tools. It does not enable, configure, or replace a firewall.
 Use the operating system's security settings to manage firewall protection;
 an enabled firewall is only one part of device security.
 
+## Optional local AI assistant
+
+The desktop app's **AI assistant** can analyze the current report using the
+local Ollama service and the `llama3.2` model. Install Ollama, download the
+model with `ollama pull llama3.2`, and make sure its local service is running.
+DeviceGlance sends the question and current report only to `127.0.0.1:11434`;
+it does not use a cloud provider or retain AI prompts as scan history. Local
+model answers may be inaccurate and should be checked before acting. Model
+download/setup is optional; the ordinary diagnostics work without it. The
+assistant is currently available in the desktop app, not the mobile web view.
+
 ## Run from source
 
 Python 3.9 or later and the platform's Tkinter package are required. On macOS,

@@ -24,6 +24,7 @@ from urllib.parse import quote, urlencode
 
 import Debug as diagnostics
 import hardware_diagnostics
+import local_ai
 import security_diagnostics
 import snapshot_store
 import storage_cleaner
@@ -136,6 +137,14 @@ LEGAL_PRIVACY += """
 The desktop app reads the status of the operating system's built-in firewall
 using documented, read-only system tools. It does not change firewall settings,
 inspect private app data, or guarantee protection from attacks."""
+
+LEGAL_PRIVACY += """
+
+9. Optional local AI
+If you select Ask local AI, DeviceGlance sends your question and the current
+report to an Ollama service on 127.0.0.1. DeviceGlance does not send this
+request to a cloud AI provider or save it as scan history. The local model
+runtime may have its own behavior and privacy policy."""
 
 
 def parse_lines(lines: list[str]) -> dict[str, str]:
@@ -342,6 +351,7 @@ class DeviceGlanceApp:
         self.wifi_check_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.storage_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.hardware_probe_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.local_ai_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.wifi_details_button: tk.Button | None = None
         self.wifi_advanced_details: dict[str, str] = {}
         self.wifi_detail_widgets: dict[str, tk.Label] = {}
@@ -359,8 +369,13 @@ class DeviceGlanceApp:
         self.wifi_checking = False
         self.storage_working = False
         self.hardware_probe_running = False
+        self.local_ai_running = False
         self.hardware_probe_button: tk.Button | None = None
         self.hardware_probe_output: tk.Label | None = None
+        self.local_ai_button: tk.Button | None = None
+        self.local_ai_question: tk.Text | None = None
+        self.local_ai_answer: tk.Text | None = None
+        self.local_ai_status: tk.Label | None = None
         self.refresh_timer: str | None = None
         self.current_page = "Overview"
         self.status = tk.StringVar(value="Starting local system check…")
@@ -440,6 +455,7 @@ class DeviceGlanceApp:
             ("Performance", "Performance"),
             ("Storage cleaner", "Storage cleaner"),
             ("Saved snapshots", "Saved snapshots"),
+            ("AI assistant", "Local AI assistant"),
             ("Network", "Network"),
             ("Wi-Fi diagnostics", "Wi-Fi diagnostics"),
             ("Review & feedback", "Feedback"),
@@ -565,6 +581,7 @@ class DeviceGlanceApp:
 
         self._build_overview()
         self._build_saved_snapshots()
+        self._build_local_ai_assistant()
         self._build_hardware_health()
         self._build_hardware()
         self._build_software()
@@ -1015,6 +1032,77 @@ class DeviceGlanceApp:
             command=self._delete_selected_snapshot,
             variant="primary",
         ).pack(side="left")
+
+    def _build_local_ai_assistant(self) -> None:
+        page = self._new_page("AI assistant")
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(0, weight=1)
+        panel = self._panel(page, "Local AI assistant")
+        panel.grid(row=0, column=0, sticky="nsew")
+        tk.Label(
+            panel,
+            text=(
+                "Uses the local Ollama service and the llama3.2 model. Only the "
+                "current report and your question are sent to 127.0.0.1; no cloud "
+                "service or saved history is used. Install/start Ollama and its "
+                "model first. AI output can be inaccurate; verify advice before acting."
+            ),
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        ).pack(fill="x", padx=17, pady=(0, 10))
+        tk.Label(
+            panel,
+            text="Ask about this device report",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Arial", 10, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=17, pady=(0, 5))
+        self.local_ai_question = tk.Text(
+            panel,
+            height=4,
+            wrap="word",
+            bg=COLORS["panel_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=("Arial", 10),
+        )
+        self.local_ai_question.pack(fill="x", padx=17, pady=(0, 9))
+        self.local_ai_button = self._button(
+            panel,
+            text="Ask local AI",
+            command=self._ask_local_ai,
+            variant="primary",
+        )
+        self.local_ai_button.pack(anchor="w", padx=17, pady=(0, 8))
+        self.local_ai_status = tk.Label(
+            panel,
+            text="Not asked",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            anchor="w",
+            justify="left",
+            wraplength=800,
+        )
+        self.local_ai_status.pack(fill="x", padx=17, pady=(0, 8))
+        self.local_ai_answer = tk.Text(
+            panel,
+            height=14,
+            wrap="word",
+            bg=COLORS["panel_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=("Arial", 9),
+            state="disabled",
+        )
+        self.local_ai_answer.pack(fill="both", expand=True, padx=17, pady=(0, 14))
 
     def _build_hardware(self) -> None:
         page = self._new_page("Hardware")
@@ -1684,6 +1772,7 @@ class DeviceGlanceApp:
             "Performance": "System-wide activity and resource use",
             "Storage cleaner": "Review cache folders before removing them",
             "Saved snapshots": "Reports you chose to save in the local database",
+            "AI assistant": "Optional current-report help from a local model",
             "Network": "Local Wi-Fi details and connection status",
             "Wi-Fi diagnostics": "Advanced radio details, safe tests, and recommended fixes",
             "Review & feedback": "Send feedback to neelninja777@gmail.com",
@@ -2312,6 +2401,74 @@ class DeviceGlanceApp:
             return
         self.status.set(f"Snapshot #{snapshot_id} deleted from the local database.")
         self._refresh_saved_snapshots()
+
+    def _ask_local_ai(self) -> None:
+        if self.local_ai_running:
+            return
+        if not self.report:
+            self.status.set("Wait for the first system scan before asking the local AI.")
+            return
+        if self.local_ai_question is None:
+            self.status.set("The local AI question field is unavailable.")
+            return
+        question = self.local_ai_question.get("1.0", "end").strip()
+        if not question:
+            self.status.set("Enter a question about the current device report.")
+            return
+        if len(question) > 1200:
+            self.status.set("The question must be 1,200 characters or fewer.")
+            return
+
+        self.local_ai_running = True
+        if self.local_ai_button is not None:
+            self.local_ai_button.configure(state="disabled", text="Thinking locally…")
+        if self.local_ai_status is not None:
+            self.local_ai_status.configure(
+                text="Sending the current report to the local model at 127.0.0.1."
+            )
+        current_report = dict(self.report)
+
+        def worker() -> None:
+            try:
+                answer = local_ai.answer_question(current_report, question)
+            except (local_ai.LocalAIError, ValueError) as exc:
+                self.local_ai_queue.put(("error", str(exc)))
+                return
+            self.local_ai_queue.put(("answer", answer))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(120, self._poll_local_ai)
+
+    def _poll_local_ai(self) -> None:
+        try:
+            kind, payload = self.local_ai_queue.get_nowait()
+        except queue.Empty:
+            self.root.after(120, self._poll_local_ai)
+            return
+
+        self.local_ai_running = False
+        if self.local_ai_button is not None:
+            self.local_ai_button.configure(state="normal", text="Ask local AI")
+        if kind == "error":
+            message = f"Local AI unavailable: {payload}"
+            if self.local_ai_status is not None:
+                self.local_ai_status.configure(text=message)
+            self.status.set(message)
+            return
+        if not isinstance(payload, str):
+            message = "The local model returned invalid answer data."
+            if self.local_ai_status is not None:
+                self.local_ai_status.configure(text=message)
+            self.status.set(message)
+            return
+        if self.local_ai_answer is not None:
+            self.local_ai_answer.configure(state="normal")
+            self.local_ai_answer.delete("1.0", "end")
+            self.local_ai_answer.insert("1.0", payload)
+            self.local_ai_answer.configure(state="disabled")
+        if self.local_ai_status is not None:
+            self.local_ai_status.configure(text="Answer generated by the local model.")
+        self.status.set("Local AI response completed.")
 
     def _export_report(self) -> None:
         if not self.report:
