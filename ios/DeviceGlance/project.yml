@@ -44,7 +44,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -eu
-          package_root="${BUILD_DIR%Build/*}SourcePackages/checkouts/wireguard-apple"
+          package_root="$SRCROOT/Dependencies/wireguard-apple"
           test -d "$package_root/Sources/WireGuardKitGo"
           archs_to_build="$ARCHS"
           if [ "$PLATFORM_NAME" = "iphonesimulator" ]; then
@@ -83,7 +83,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -eu
-          package_root="${BUILD_DIR%Build/*}SourcePackages/checkouts/wireguard-apple"
+          package_root="$SRCROOT/Dependencies/wireguard-apple"
           test -d "$package_root/Sources/WireGuardKitGo"
           archs_to_build="$ARCHS"
           if [ "$PLATFORM_NAME" = "iphonesimulator" ]; then
