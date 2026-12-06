@@ -27,4 +27,20 @@ if contents.startswith(old_header + "\n"):
 elif not contents.startswith(new_header + "\n"):
     raise SystemExit("Unexpected WireGuardKit Package.swift tools-version header.")
 manifest.write_text(contents)
+
+header = manifest.parent / "Sources/WireGuardKitC/WireGuardKitC.h"
+contents = header.read_text()
+if "#include <stdint.h>" not in contents:
+    contents = contents.replace(
+        "#include \"key.h\"",
+        "#include <stdint.h>\n#include \"key.h\"",
+        1,
+    )
+for old_type, new_type in (
+    ("u_int32_t", "uint32_t"),
+    ("u_int16_t", "uint16_t"),
+    ("u_char", "uint8_t"),
+):
+    contents = contents.replace(old_type, new_type)
+header.write_text(contents)
 PY

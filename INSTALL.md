@@ -96,8 +96,8 @@ the `IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_BASE64` GitHub Actions secret; both
 profiles must include the Network Extension capability for your Apple team.
 Before generating the iOS Xcode project locally, run
 `sh ios/DeviceGlance/prepare-wireguardkit.sh`; this fetches the pinned upstream
-WireGuardKit revision and applies a local SwiftPM manifest-version compatibility
-adjustment.
+WireGuardKit revision and applies local SwiftPM manifest and C-header
+compatibility adjustments for current Xcode.
 
 ## Run from source
 

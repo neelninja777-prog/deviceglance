@@ -199,13 +199,13 @@ public final class MainActivity extends Activity {
     private static final class DeviceGlanceBridge {
         private static final int INVALID_WIFI_RSSI = -127;
 
-        private final Activity activity;
+        private final MainActivity activity;
         private final WebView webView;
         private final WireGuardController wireGuard;
         private final ExecutorService requestExecutor =
             Executors.newSingleThreadExecutor();
 
-        private DeviceGlanceBridge(Activity activity, WebView webView) {
+        private DeviceGlanceBridge(MainActivity activity, WebView webView) {
             this.activity = activity;
             this.webView = webView;
             this.wireGuard = WireGuardController.shared(activity);
