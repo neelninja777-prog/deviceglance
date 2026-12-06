@@ -431,6 +431,62 @@ class HardwareDiagnosticsTests(unittest.TestCase):
         self.assertEqual(assessment["status"], "LIMITED DATA")
         self.assertTrue(all(item["status"] == "UNAVAILABLE" for item in assessment["checks"]))
 
+    def test_linux_terminal_scan_reads_only_available_sensor_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            hwmon = Path(temporary_directory) / "class" / "hwmon" / "hwmon0"
+            hwmon.mkdir(parents=True)
+            (hwmon / "name").write_text("k10temp", encoding="ascii")
+            (hwmon / "temp1_label").write_text("Tctl", encoding="ascii")
+            (hwmon / "temp1_input").write_text("61500", encoding="ascii")
+            (hwmon / "fan1_input").write_text("1200", encoding="ascii")
+
+            temperatures, fans = hardware_diagnostics._read_linux_sensors(
+                Path(temporary_directory)
+            )
+
+        self.assertEqual(temperatures, ["k10temp Tctl: 61.5 °C"])
+        self.assertEqual(fans, ["k10temp fan1: 1200 RPM"])
+
+    @patch("hardware_diagnostics.platform.system", return_value="Darwin")
+    @patch(
+        "hardware_diagnostics.diagnostics.command",
+        side_effect=[
+            (
+                "Battery Information:\n  Cycle Count: 35\n  Condition: Normal\n"
+                "  Maximum Capacity: 98%",
+                None,
+            ),
+            ("SMART Status: Verified", None),
+        ],
+    )
+    def test_macos_terminal_scan_reports_health_without_serial_numbers(
+        self, _command: Mock, _system: Mock
+    ) -> None:
+        details = hardware_diagnostics.collect_extended_hardware_details()
+
+        self.assertEqual(details["Battery cycle count"], "35")
+        self.assertEqual(details["Battery condition"], "Normal")
+        self.assertEqual(details["Battery maximum capacity"], "98%")
+        self.assertEqual(details["System drive SMART status"], "Verified")
+        self.assertNotIn("Battery health", details)
+        self.assertNotIn("serial", " ".join(details).lower())
+
+    @patch("hardware_diagnostics.platform.system", return_value="Windows")
+    @patch(
+        "hardware_diagnostics.diagnostics.command",
+        return_value=("Baseboard: Example Board", None),
+    )
+    def test_windows_terminal_scan_uses_read_only_cim_inventory(
+        self, command: Mock, _system: Mock
+    ) -> None:
+        details = hardware_diagnostics.collect_extended_hardware_details()
+
+        self.assertIn("Baseboard: Example Board", details.values())
+        powershell_command = command.call_args.args[0][-1]
+        self.assertIn("Get-CimInstance Win32_PhysicalMemory", powershell_command)
+        self.assertIn("Get-PhysicalDisk", powershell_command)
+        self.assertNotIn("SerialNumber", powershell_command)
+
 
 class WifiDiagnosticsTests(unittest.TestCase):
     @patch("wifi_diagnostics.platform.system", return_value="Darwin")

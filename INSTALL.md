@@ -7,6 +7,14 @@ every 10 seconds without sending readings anywhere. Wi-Fi connection details
 are sampled at startup or when you select **Refresh**; recurring scans skip
 Wi-Fi. Advanced radio details and connectivity tests run only when requested.
 
+On the **Hardware health** page, **Run deeper read-only hardware scan** invokes
+additional platform tools on demand: macOS `system_profiler` and `diskutil`,
+Windows PowerShell/CIM providers, or Linux sysfs and optional `lsblk`/`smartctl`.
+The scan does not request administrator access, change settings, or transmit
+device details. Sensor, battery, and drive-health fields appear only when the
+OS and installed tools expose them; `smartctl` may be absent or permission
+restricted.
+
 ## Run from source
 
 Python 3.9 or later and the platform's Tkinter package are required. On macOS,

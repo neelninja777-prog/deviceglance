@@ -327,6 +327,7 @@ class DeviceGlanceApp:
         self.wifi_details_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.wifi_check_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.storage_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.hardware_probe_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.wifi_details_button: tk.Button | None = None
         self.wifi_advanced_details: dict[str, str] = {}
         self.wifi_detail_widgets: dict[str, tk.Label] = {}
@@ -340,6 +341,9 @@ class DeviceGlanceApp:
         self.wifi_details_loaded = False
         self.wifi_checking = False
         self.storage_working = False
+        self.hardware_probe_running = False
+        self.hardware_probe_button: tk.Button | None = None
+        self.hardware_probe_output: tk.Label | None = None
         self.refresh_timer: str | None = None
         self.current_page = "Overview"
         self.status = tk.StringVar(value="Starting local system check…")
@@ -1093,11 +1097,116 @@ class DeviceGlanceApp:
             wraplength=790,
         )
         self.hardware_health_scope.pack(fill="x", padx=17, pady=(0, 12))
+        tk.Label(
+            panel,
+            text=(
+                "Optional terminal probes use read-only OS interfaces and never "
+                "request administrator access. Results depend on available sensors "
+                "and system providers."
+            ),
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=790,
+        ).pack(fill="x", padx=17, pady=(0, 8))
+        self.hardware_probe_button = self._button(
+            panel,
+            text="Run deeper read-only hardware scan",
+            command=self._run_extended_hardware_scan,
+        )
+        self.hardware_probe_button.pack(anchor="w", padx=17, pady=(0, 8))
+        self.hardware_probe_output = tk.Label(
+            panel,
+            text="Additional terminal probes have not been run.",
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=790,
+        )
+        self.hardware_probe_output.pack(fill="x", padx=17, pady=(0, 12))
         self._button(
             panel,
             text="Search the web for model-specific support",
             command=self._search_hardware_help,
         ).pack(anchor="w", padx=17, pady=(0, 14))
+
+    def _run_extended_hardware_scan(self) -> None:
+        if self.hardware_probe_running:
+            return
+        if not messagebox.askyesno(
+            "Allow extended hardware scan?",
+            (
+                "DeviceGlance will query additional hardware and sensor details "
+                "using read-only operating-system tools. It will not read personal "
+                "files, change settings, transmit data, or request administrator access. "
+                "Some protected readings may still be unavailable.\n\nContinue?"
+            ),
+            parent=self.root,
+        ):
+            return
+
+        self.hardware_probe_running = True
+        if self.hardware_probe_button:
+            self.hardware_probe_button.configure(
+                state="disabled",
+                text="Scanning available sensors…",
+            )
+        if self.hardware_probe_output:
+            self.hardware_probe_output.configure(
+                text="Running read-only OS and terminal probes; no administrator access is requested."
+            )
+
+        def worker() -> None:
+            try:
+                details = hardware_diagnostics.collect_extended_hardware_details()
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                self.hardware_probe_queue.put(("error", str(exc)))
+                return
+            self.hardware_probe_queue.put(("details", details))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(120, self._poll_extended_hardware_scan)
+
+    def _poll_extended_hardware_scan(self) -> None:
+        try:
+            kind, payload = self.hardware_probe_queue.get_nowait()
+        except queue.Empty:
+            self.root.after(120, self._poll_extended_hardware_scan)
+            return
+
+        self.hardware_probe_running = False
+        if self.hardware_probe_button:
+            self.hardware_probe_button.configure(
+                state="normal",
+                text="Run deeper read-only hardware scan",
+            )
+        if not self.hardware_probe_output:
+            return
+        if kind == "error":
+            self.hardware_probe_output.configure(
+                text=f"Read-only hardware scan failed: {payload}"
+            )
+            self.status.set("Extended hardware scan failed.")
+            return
+        if not isinstance(payload, dict) or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in payload.items()
+        ):
+            self.hardware_probe_output.configure(
+                text="The extended scan returned invalid data."
+            )
+            self.status.set("Extended hardware scan returned invalid data.")
+            return
+
+        self.hardware_probe_output.configure(
+            text="\n".join(f"{key}: {value}" for key, value in payload.items())
+            or "No additional hardware details were reported."
+        )
+        self.status.set("Extended hardware scan completed locally.")
 
     def _build_performance(self) -> None:
         page = self._new_page("Performance")
