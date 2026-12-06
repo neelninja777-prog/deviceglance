@@ -10,6 +10,7 @@ import queue
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -23,6 +24,8 @@ from urllib.parse import quote, urlencode
 
 import Debug as diagnostics
 import hardware_diagnostics
+import security_diagnostics
+import snapshot_store
 import storage_cleaner
 import wifi_diagnostics
 
@@ -89,8 +92,10 @@ device model and display mode through its local app bridge.
 2. No app telemetry
 DeviceGlance has no account system, advertising, analytics, or telemetry
 service. It does not intentionally upload collected device readings. Readings
-are held locally while the app runs. The web app may cache its application
-files on your device for offline use.
+are held locally while the app runs. Desktop snapshots are written to a local
+SQLite database only when you select Save snapshot; they remain until you
+delete them from Saved snapshots. The web app may cache its application files
+on your device for offline use.
 
 3. Wi-Fi diagnostics
 Wi-Fi details can include SSID, BSSID, adapter MAC address, private IP address,
@@ -112,7 +117,8 @@ When you use a hosted version, its hosting provider and network services may
 process standard connection metadata, such as your IP address, request time,
 and requested page, under their own policies. DeviceGlance does not control
 that processing. Clear browser site data to remove the cached web app; delete
-exported files or sent email using your device or email provider.
+saved database records, exported files, or sent email using your device or
+email provider.
 
 6. Your choices
 You can decline optional Wi-Fi tests, avoid exporting or sending reports, and
@@ -123,6 +129,13 @@ contacts, or location access.
 If you choose to search online for device-specific support, the device model and
 the names of any attention signals are included in a search sent to Google.
 DeviceGlance does not run that search automatically or send live readings."""
+
+LEGAL_PRIVACY += """
+
+8. Firewall status
+The desktop app reads the status of the operating system's built-in firewall
+using documented, read-only system tools. It does not change firewall settings,
+inspect private app data, or guarantee protection from attacks."""
 
 
 def parse_lines(lines: list[str]) -> dict[str, str]:
@@ -232,6 +245,7 @@ def collect_report(
         "System load averages (1, 5, 15 min)": load_average,
         "Running processes": diagnostics.process_count(),
         "System uptime": diagnostics.uptime(),
+        "Firewall status": security_diagnostics.collect_firewall_status(),
         "Battery": battery,
         **wifi,
         "Last updated": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -333,6 +347,9 @@ class DeviceGlanceApp:
         self.wifi_detail_widgets: dict[str, tk.Label] = {}
         self.storage_list: ttk.Treeview | None = None
         self.storage_status: tk.Label | None = None
+        self.saved_snapshots_tree: ttk.Treeview | None = None
+        self.saved_snapshot_detail: tk.Text | None = None
+        self.saved_snapshots_status: tk.Label | None = None
         self.cache_folders: list[storage_cleaner.CacheFolder] = []
         self.feedback_category = tk.StringVar(value="Review")
         self.feedback_rating = tk.StringVar(value="Not rated")
@@ -422,6 +439,7 @@ class DeviceGlanceApp:
             ("Software & system", "Software & system"),
             ("Performance", "Performance"),
             ("Storage cleaner", "Storage cleaner"),
+            ("Saved snapshots", "Saved snapshots"),
             ("Network", "Network"),
             ("Wi-Fi diagnostics", "Wi-Fi diagnostics"),
             ("Review & feedback", "Feedback"),
@@ -495,6 +513,11 @@ class DeviceGlanceApp:
         self.refresh_button.pack(side="left", padx=(0, 8))
         self._button(
             actions,
+            text="Save snapshot",
+            command=self._save_snapshot,
+        ).pack(side="left", padx=(0, 8))
+        self._button(
+            actions,
             text="Export report",
             command=self._export_report,
         ).pack(side="left")
@@ -541,6 +564,7 @@ class DeviceGlanceApp:
         self.pages: dict[str, tk.Frame] = {}
 
         self._build_overview()
+        self._build_saved_snapshots()
         self._build_hardware_health()
         self._build_hardware()
         self._build_software()
@@ -897,6 +921,101 @@ class DeviceGlanceApp:
             variant="primary",
         ).grid(row=1, column=1, rowspan=2, padx=16, pady=12)
 
+    def _build_saved_snapshots(self) -> None:
+        page = self._new_page("Saved snapshots")
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(0, weight=1)
+        panel = self._panel(page, "Saved snapshots · local SQLite database")
+        panel.grid(row=0, column=0, sticky="nsew")
+        tk.Label(
+            panel,
+            text=(
+                "Only reports you explicitly save are stored. Select a row to view "
+                "its readings; delete saved records here. Nothing is uploaded."
+            ),
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        ).pack(fill="x", padx=17, pady=(0, 6))
+        tk.Label(
+            panel,
+            text=f"Database: {snapshot_store.database_path()}",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        ).pack(fill="x", padx=17, pady=(0, 8))
+
+        list_frame = tk.Frame(panel, bg=COLORS["panel"])
+        list_frame.pack(fill="both", expand=True, padx=17, pady=(0, 10))
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.saved_snapshots_tree = ttk.Treeview(
+            list_frame,
+            columns=("saved_at", "device_model"),
+            show="headings",
+            selectmode="browse",
+            height=7,
+        )
+        self.saved_snapshots_tree.heading("saved_at", text="Saved at")
+        self.saved_snapshots_tree.heading("device_model", text="Device")
+        self.saved_snapshots_tree.column("saved_at", width=210, anchor="w")
+        self.saved_snapshots_tree.column("device_model", width=430, anchor="w")
+        self.saved_snapshots_tree.bind(
+            "<<TreeviewSelect>>",
+            lambda _event: self._show_selected_snapshot(),
+        )
+        snapshot_scrollbar = ttk.Scrollbar(
+            list_frame,
+            orient="vertical",
+            command=self.saved_snapshots_tree.yview,
+        )
+        self.saved_snapshots_tree.configure(yscrollcommand=snapshot_scrollbar.set)
+        self.saved_snapshots_tree.grid(row=0, column=0, sticky="nsew")
+        snapshot_scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self.saved_snapshot_detail = tk.Text(
+            panel,
+            height=8,
+            wrap="word",
+            bg=COLORS["panel_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=("Arial", 9),
+            state="disabled",
+        )
+        self.saved_snapshot_detail.pack(fill="both", expand=True, padx=17, pady=(0, 8))
+        self.saved_snapshots_status = tk.Label(
+            panel,
+            text="No saved snapshots loaded.",
+            bg=COLORS["panel"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        )
+        self.saved_snapshots_status.pack(fill="x", padx=17, pady=(0, 8))
+        actions = tk.Frame(panel, bg=COLORS["panel"])
+        actions.pack(fill="x", padx=17, pady=(0, 14))
+        self._button(
+            actions,
+            text="Refresh list",
+            command=self._refresh_saved_snapshots,
+        ).pack(side="left", padx=(0, 8))
+        self._button(
+            actions,
+            text="Delete selected…",
+            command=self._delete_selected_snapshot,
+            variant="primary",
+        ).pack(side="left")
+
     def _build_hardware(self) -> None:
         page = self._new_page("Hardware")
         for column in range(2):
@@ -980,8 +1099,23 @@ class DeviceGlanceApp:
                 ("CPU activity", "CPU activity"),
                 ("Memory use", "RAM use percentage"),
                 ("System drive used", "System drive used"),
+                ("Built-in firewall", "Firewall status"),
             ],
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        tk.Label(
+            page,
+            text=(
+                "Firewall status is read-only. DeviceGlance does not change firewall "
+                "rules, inspect private app data, or guarantee protection; keep your "
+                "operating system and security software up to date."
+            ),
+            bg=COLORS["background"],
+            fg=COLORS["dim"],
+            font=("Arial", 8),
+            justify="left",
+            anchor="w",
+            wraplength=800,
+        ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 12))
 
     def _build_storage_cleaner(self) -> None:
         page = self._new_page("Storage cleaner")
@@ -1549,6 +1683,7 @@ class DeviceGlanceApp:
             "Software & system": "Operating system, runtime, configuration, and activity",
             "Performance": "System-wide activity and resource use",
             "Storage cleaner": "Review cache folders before removing them",
+            "Saved snapshots": "Reports you chose to save in the local database",
             "Network": "Local Wi-Fi details and connection status",
             "Wi-Fi diagnostics": "Advanced radio details, safe tests, and recommended fixes",
             "Review & feedback": "Send feedback to neelninja777@gmail.com",
@@ -1556,6 +1691,8 @@ class DeviceGlanceApp:
         }
         self.page_title.configure(text=name)
         self.page_subtitle.configure(text=subtitles[name])
+        if name == "Saved snapshots":
+            self._refresh_saved_snapshots()
         for page, button in self.nav_buttons.items():
             active = page == name
             button.configure(
@@ -2077,6 +2214,104 @@ class DeviceGlanceApp:
         self.root.clipboard_clear()
         self.root.clipboard_append(address)
         self.status.set("Wi-Fi IPv4 address copied to clipboard.")
+
+    def _save_snapshot(self) -> None:
+        if not self.report:
+            self.status.set("Wait for the first system scan before saving a snapshot.")
+            return
+        try:
+            snapshot_id = snapshot_store.save_snapshot(self.report)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            self.status.set(f"Could not save snapshot: {exc}")
+            return
+        self.status.set(
+            f"Snapshot #{snapshot_id} saved to {snapshot_store.database_path()}."
+        )
+        self._refresh_saved_snapshots()
+
+    def _refresh_saved_snapshots(self) -> None:
+        tree = self.saved_snapshots_tree
+        if tree is None:
+            return
+        for item in tree.get_children():
+            tree.delete(item)
+        if self.saved_snapshot_detail is not None:
+            self.saved_snapshot_detail.configure(state="normal")
+            self.saved_snapshot_detail.delete("1.0", "end")
+            self.saved_snapshot_detail.configure(state="disabled")
+        try:
+            snapshots = snapshot_store.list_snapshots()
+        except (OSError, sqlite3.Error) as exc:
+            message = f"Could not load saved snapshots: {exc}"
+            if self.saved_snapshots_status is not None:
+                self.saved_snapshots_status.configure(text=message)
+            self.status.set(message)
+            return
+        for snapshot in snapshots:
+            tree.insert(
+                "",
+                "end",
+                iid=str(snapshot.snapshot_id),
+                values=(snapshot.saved_at, snapshot.device_model),
+            )
+        if self.saved_snapshots_status is not None:
+            count = len(snapshots)
+            self.saved_snapshots_status.configure(
+                text=(
+                    f"{count} saved snapshot(s). Select a row to inspect its readings."
+                    if count
+                    else "No saved snapshots yet. Use Save snapshot to store one."
+                )
+            )
+
+    def _show_selected_snapshot(self) -> None:
+        tree = self.saved_snapshots_tree
+        detail = self.saved_snapshot_detail
+        if tree is None or detail is None:
+            return
+        selected = tree.selection()
+        if not selected:
+            return
+        try:
+            snapshot_id = int(selected[0])
+            report = snapshot_store.load_snapshot(snapshot_id)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status.set(f"Could not load saved snapshot: {exc}")
+            return
+        detail.configure(state="normal")
+        detail.delete("1.0", "end")
+        if report is None:
+            detail.insert("1.0", "This saved snapshot is no longer available.")
+        else:
+            detail.insert("1.0", json.dumps(report, indent=2, ensure_ascii=False))
+        detail.configure(state="disabled")
+
+    def _delete_selected_snapshot(self) -> None:
+        tree = self.saved_snapshots_tree
+        if tree is None or not tree.selection():
+            self.status.set("Select a saved snapshot to delete.")
+            return
+        try:
+            snapshot_id = int(tree.selection()[0])
+        except ValueError as exc:
+            self.status.set(f"Could not identify the selected snapshot: {exc}")
+            return
+        if not messagebox.askyesno(
+            "Delete saved snapshot?",
+            "This permanently removes the selected snapshot from the local database.",
+            parent=self.root,
+        ):
+            return
+        try:
+            deleted = snapshot_store.delete_snapshot(snapshot_id)
+        except (OSError, sqlite3.Error) as exc:
+            self.status.set(f"Could not delete saved snapshot: {exc}")
+            return
+        if not deleted:
+            self.status.set("The selected saved snapshot was not found.")
+            return
+        self.status.set(f"Snapshot #{snapshot_id} deleted from the local database.")
+        self._refresh_saved_snapshots()
 
     def _export_report(self) -> None:
         if not self.report:

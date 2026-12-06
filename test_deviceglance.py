@@ -12,6 +12,8 @@ from unittest.mock import Mock, patch
 import Debug
 import DeviceGlance
 import hardware_diagnostics
+import security_diagnostics
+import snapshot_store
 import storage_cleaner
 import wifi_diagnostics
 
@@ -57,7 +59,13 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         app._refresh.assert_called_once_with(refresh_wifi=False)
 
     def test_collect_report_can_skip_wifi_collection(self) -> None:
-        with patch("DeviceGlance.wifi_diagnostics.collect_wifi_details") as collector:
+        with (
+            patch("DeviceGlance.wifi_diagnostics.collect_wifi_details") as collector,
+            patch(
+                "DeviceGlance.security_diagnostics.collect_firewall_status",
+                return_value="Enabled",
+            ),
+        ):
             report = DeviceGlance.collect_report(
                 "1920 × 1080 px",
                 include_wifi=False,
@@ -65,6 +73,7 @@ class DeviceGlanceHelperTests(unittest.TestCase):
 
         collector.assert_not_called()
         self.assertNotIn("Wi-Fi interface", report)
+        self.assertEqual(report["Firewall status"], "Enabled")
 
     def test_display_details_requeries_connected_monitors_on_each_scan(self) -> None:
         one_display = (
@@ -315,7 +324,11 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         _display_details: object,
         _device_model: object,
     ) -> None:
-        report = DeviceGlance.collect_report("1920 × 1080 px")
+        with patch(
+            "DeviceGlance.security_diagnostics.collect_firewall_status",
+            return_value="Enabled",
+        ):
+            report = DeviceGlance.collect_report("1920 × 1080 px")
 
         self.assertEqual(report["Device model"], "Test Model")
         self.assertEqual(report["Display refresh rate"], "60 Hz")
@@ -332,6 +345,7 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         self.assertEqual(report["Wi-Fi IPv4"], "192.0.2.10")
         self.assertEqual(report["Wi-Fi SSID"], "Test Network")
         self.assertEqual(report["Battery"], "75% (charging)")
+        self.assertEqual(report["Firewall status"], "Enabled")
         self.assertEqual(report["Running processes"], "42")
         self.assertEqual(report["Screen resolution"], "1920 × 1080 px")
         health = json.loads(report["Hardware health assessment"])
@@ -361,6 +375,93 @@ class DeviceGlanceHelperTests(unittest.TestCase):
         self.assertEqual(displays[0]["Main Display"], "Yes")
         self.assertEqual(displays[1]["Resolution"], "2560 × 1440 px")
         self.assertEqual(refresh, "60 Hz")
+
+
+class SnapshotStoreTests(unittest.TestCase):
+    def test_saves_loads_lists_and_deletes_sqlite_snapshots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "snapshots.sqlite3"
+            report = {
+                "Device model": "Test Laptop",
+                "CPU activity": "12%",
+                "Wi-Fi IPv4": "192.0.2.10",
+            }
+
+            snapshot_id = snapshot_store.save_snapshot(report, database)
+            listed = snapshot_store.list_snapshots(database)
+            loaded = snapshot_store.load_snapshot(snapshot_id, database)
+
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0].snapshot_id, snapshot_id)
+            self.assertEqual(listed[0].device_model, "Test Laptop")
+            self.assertEqual(loaded, report)
+            self.assertTrue(snapshot_store.delete_snapshot(snapshot_id, database))
+            self.assertIsNone(snapshot_store.load_snapshot(snapshot_id, database))
+            self.assertFalse(snapshot_store.delete_snapshot(snapshot_id, database))
+
+    def test_rejects_empty_or_non_string_snapshot_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "snapshots.sqlite3"
+
+            with self.assertRaises(ValueError):
+                snapshot_store.save_snapshot({}, database)
+            with self.assertRaises(ValueError):
+                snapshot_store.save_snapshot({"RAM": 16}, database)  # type: ignore[dict-item]
+
+
+class SecurityDiagnosticsTests(unittest.TestCase):
+    @patch("security_diagnostics.platform.system", return_value="Darwin")
+    @patch(
+        "security_diagnostics.diagnostics.command",
+        return_value=("Firewall is enabled (State = 1)", None),
+    )
+    def test_reads_macos_firewall_state_without_changing_it(
+        self,
+        command: Mock,
+        _system: Mock,
+    ) -> None:
+        self.assertEqual(
+            security_diagnostics.collect_firewall_status(),
+            "Enabled (macOS firewall)",
+        )
+        command.assert_called_once_with(
+            ["/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate"]
+        )
+
+    @patch("security_diagnostics.platform.system", return_value="Windows")
+    @patch(
+        "security_diagnostics.diagnostics.command",
+        return_value=(
+            "Domain|True\nPrivate|True\nPublic|True",
+            None,
+        ),
+    )
+    def test_checks_all_windows_firewall_profiles(
+        self,
+        command: Mock,
+        _system: Mock,
+    ) -> None:
+        self.assertEqual(
+            security_diagnostics.collect_firewall_status(),
+            "Enabled (all Windows profiles)",
+        )
+        self.assertEqual(command.call_args.kwargs["timeout"], 8)
+
+    @patch("security_diagnostics.platform.system", return_value="Linux")
+    @patch(
+        "security_diagnostics.diagnostics.command",
+        return_value=("Status: active", None),
+    )
+    def test_reads_linux_ufw_state(
+        self,
+        command: Mock,
+        _system: Mock,
+    ) -> None:
+        self.assertEqual(
+            security_diagnostics.collect_firewall_status(),
+            "Enabled (UFW)",
+        )
+        command.assert_called_once_with(["ufw", "status"])
 
 
 class HardwareDiagnosticsTests(unittest.TestCase):

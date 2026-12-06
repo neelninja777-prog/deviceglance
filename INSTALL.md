@@ -15,6 +15,19 @@ device details. Sensor, battery, and drive-health fields appear only when the
 OS and installed tools expose them; `smartctl` may be absent or permission
 restricted.
 
+Select **Save snapshot** to add the current report to the desktop app's local
+SQLite database. Saving is manual; scans are not automatically retained.
+Saved entries can be reviewed or deleted from **Saved snapshots**. The database
+is stored under the user's application-data directory and can include private
+Wi-Fi details, so protect it like any other diagnostic report. The browser
+dashboard keeps its separate **Export report** JSON download; it does not send
+reports to a server.
+
+The desktop app also checks the built-in firewall status using read-only
+operating-system tools. It does not enable, configure, or replace a firewall.
+Use the operating system's security settings to manage firewall protection;
+an enabled firewall is only one part of device security.
+
 ## Run from source
 
 Python 3.9 or later and the platform's Tkinter package are required. On macOS,
