@@ -311,6 +311,22 @@ a {
     linear-gradient(140deg, rgb(23 38 59 / 96%), rgb(16 28 44 / 96%));
 }
 
+.wireguard-card[hidden] {
+  display: none;
+}
+
+.wireguard-status {
+  margin: 16px 0 12px;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.wireguard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .health-heading,
 .health-help {
   display: flex;

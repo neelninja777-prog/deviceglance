@@ -370,9 +370,12 @@ class DeviceGlanceApp:
         self.storage_working = False
         self.hardware_probe_running = False
         self.local_ai_running = False
+        self.local_ai_model_name = local_ai.MODEL_NAME
         self.hardware_probe_button: tk.Button | None = None
         self.hardware_probe_output: tk.Label | None = None
         self.local_ai_button: tk.Button | None = None
+        self.local_ai_import_button: tk.Button | None = None
+        self.local_ai_model_label: tk.Label | None = None
         self.local_ai_question: tk.Text | None = None
         self.local_ai_answer: tk.Text | None = None
         self.local_ai_status: tk.Label | None = None
@@ -1042,10 +1045,11 @@ class DeviceGlanceApp:
         tk.Label(
             panel,
             text=(
-                "Uses the local Ollama service and the llama3.2 model. Only the "
-                "current report and your question are sent to 127.0.0.1; no cloud "
-                "service or saved history is used. Install/start Ollama and its "
-                "model first. AI output can be inaccurate; verify advice before acting."
+                "Uses Ollama on this device. The default llama3.2 model or a GGUF "
+                "model you import stays in Ollama's local model store. Questions "
+                "and the current report go only to 127.0.0.1; no cloud AI or saved "
+                "prompt history is used. Model import can use substantial disk, "
+                "memory, and CPU. Verify generated advice before acting."
             ),
             bg=COLORS["panel"],
             fg=COLORS["muted"],
@@ -1054,6 +1058,31 @@ class DeviceGlanceApp:
             anchor="w",
             wraplength=800,
         ).pack(fill="x", padx=17, pady=(0, 10))
+        model_row = tk.Frame(panel, bg=COLORS["panel"])
+        model_row.pack(fill="x", padx=17, pady=(0, 10))
+        tk.Label(
+            model_row,
+            text="Active local model:",
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Arial", 9),
+        ).pack(side="left")
+        self.local_ai_model_label = tk.Label(
+            model_row,
+            text=self.local_ai_model_name,
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Arial", 9, "bold"),
+            anchor="w",
+        )
+        self.local_ai_model_label.pack(side="left", padx=(6, 14))
+        self.local_ai_import_button = self._button(
+            model_row,
+            text="Import GGUF model…",
+            command=self._import_local_gguf,
+            variant="secondary",
+        )
+        self.local_ai_import_button.pack(side="left")
         tk.Label(
             panel,
             text="Ask about this device report",
@@ -2424,17 +2453,68 @@ class DeviceGlanceApp:
             self.local_ai_button.configure(state="disabled", text="Thinking locally…")
         if self.local_ai_status is not None:
             self.local_ai_status.configure(
-                text="Sending the current report to the local model at 127.0.0.1."
+                text=f"Sending the current report to local model {self.local_ai_model_name}."
             )
         current_report = dict(self.report)
+        model_name = self.local_ai_model_name
 
         def worker() -> None:
             try:
-                answer = local_ai.answer_question(current_report, question)
+                answer = local_ai.answer_question(
+                    current_report,
+                    question,
+                    model_name=model_name,
+                )
             except (local_ai.LocalAIError, ValueError) as exc:
                 self.local_ai_queue.put(("error", str(exc)))
                 return
             self.local_ai_queue.put(("answer", answer))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(120, self._poll_local_ai)
+
+    def _import_local_gguf(self) -> None:
+        if self.local_ai_running:
+            return
+        model_path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Import a local GGUF model into Ollama",
+            filetypes=[("GGUF models", "*.gguf"), ("All files", "*.*")],
+        )
+        if not model_path:
+            return
+        try:
+            model_size = Path(model_path).stat().st_size
+        except OSError as exc:
+            messagebox.showerror("GGUF import failed", f"Could not inspect the selected file: {exc}")
+            return
+        size_gib = model_size / (1024 ** 3)
+        if not messagebox.askyesno(
+            "Import local GGUF model",
+            f"Import this {size_gib:.1f} GiB file into Ollama's local model store? "
+            "This can use substantial disk, memory, and CPU. DeviceGlance will not "
+            "upload the model file.",
+            parent=self.root,
+        ):
+            return
+
+        self.local_ai_running = True
+        if self.local_ai_button is not None:
+            self.local_ai_button.configure(state="disabled")
+        if self.local_ai_import_button is not None:
+            self.local_ai_import_button.configure(state="disabled", text="Importing…")
+        if self.local_ai_status is not None:
+            self.local_ai_status.configure(
+                text="Importing through the local Ollama command. The model file is not uploaded."
+            )
+
+        def worker() -> None:
+            try:
+                model_name = local_ai.import_gguf_model(model_path)
+            except (local_ai.LocalAIError, ValueError) as exc:
+                self.local_ai_queue.put(("error", str(exc)))
+                return
+            self.local_ai_queue.put(("model_imported", model_name))
 
         threading.Thread(target=worker, daemon=True).start()
         self.root.after(120, self._poll_local_ai)
@@ -2449,6 +2529,16 @@ class DeviceGlanceApp:
         self.local_ai_running = False
         if self.local_ai_button is not None:
             self.local_ai_button.configure(state="normal", text="Ask local AI")
+        if self.local_ai_import_button is not None:
+            self.local_ai_import_button.configure(state="normal", text="Import GGUF model…")
+        if kind == "model_imported" and isinstance(payload, str):
+            self.local_ai_model_name = payload
+            if self.local_ai_model_label is not None:
+                self.local_ai_model_label.configure(text=payload)
+            if self.local_ai_status is not None:
+                self.local_ai_status.configure(text="GGUF imported into Ollama's local model store.")
+            self.status.set("Local GGUF model import completed.")
+            return
         if kind == "error":
             message = f"Local AI unavailable: {payload}"
             if self.local_ai_status is not None:

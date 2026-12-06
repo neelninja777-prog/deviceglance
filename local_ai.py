@@ -4,25 +4,39 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
 from collections.abc import Mapping
+from pathlib import Path
 
 
 MODEL_NAME = "llama3.2"
 HOST = "127.0.0.1"
 PORT = 11434
 MAX_RESPONSE_BYTES = 1_000_000
+MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 class LocalAIError(RuntimeError):
     """Raised when the local model cannot provide a usable response."""
 
 
-def answer_question(report: Mapping[str, str], question: str) -> str:
+def answer_question(
+    report: Mapping[str, str],
+    question: str,
+    model_name: str = MODEL_NAME,
+) -> str:
     prompt_question = question.strip()
     if not prompt_question:
         raise ValueError("Enter a question about the current device report.")
     if len(prompt_question) > 1200:
         raise ValueError("The question must be 1,200 characters or fewer.")
+    if not MODEL_NAME_PATTERN.fullmatch(model_name):
+        raise ValueError("The selected local model name is invalid.")
     if not report or any(
         not isinstance(key, str) or not isinstance(value, str)
         for key, value in report.items()
@@ -41,7 +55,7 @@ def answer_question(report: Mapping[str, str], question: str) -> str:
         f"Current report:\n{report_json}"
     )
     request_body = json.dumps(
-        {"model": MODEL_NAME, "prompt": prompt, "stream": False}
+        {"model": model_name, "prompt": prompt, "stream": False}
     )
 
     connection = http.client.HTTPConnection(HOST, PORT, timeout=90)
@@ -82,3 +96,62 @@ def answer_question(report: Mapping[str, str], question: str) -> str:
     if not answer:
         raise LocalAIError("The local model returned an empty answer.")
     return answer
+
+
+def import_gguf_model(model_path: str | Path) -> str:
+    path = Path(model_path).expanduser().resolve()
+    if path.suffix.casefold() != ".gguf" or not path.is_file():
+        raise ValueError("Choose an existing GGUF model file.")
+    try:
+        model_size = path.stat().st_size
+    except OSError as exc:
+        raise LocalAIError("The selected GGUF model file could not be read.") from exc
+    if model_size == 0:
+        raise ValueError("The selected GGUF model file is empty.")
+    path_text = str(path)
+    if any(character in path_text for character in ('"', "\r", "\n")):
+        raise ValueError("This GGUF file path cannot be represented safely in an Ollama Modelfile.")
+
+    ollama = shutil.which("ollama")
+    if ollama is None:
+        raise LocalAIError(
+            "The Ollama command-line tool is not installed. Install Ollama locally, "
+            "then retry the GGUF import."
+        )
+
+    model_slug = re.sub(r"[^a-z0-9._-]+", "-", path.stem.casefold()).strip("-._")
+    model_slug = (model_slug or "model")[:32]
+    model_name = f"deviceglance-{model_slug}-{uuid.uuid4().hex[:8]}"
+    from_value = f'"{path_text}"' if any(character.isspace() for character in path_text) else path_text
+    environment = os.environ.copy()
+    environment["OLLAMA_HOST"] = f"{HOST}:{PORT}"
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="deviceglance-gguf-") as directory:
+            modelfile = Path(directory) / "Modelfile"
+            modelfile.write_text(f"FROM {from_value}\n", encoding="utf-8")
+            result = subprocess.run(
+                [ollama, "create", model_name, "-f", str(modelfile)],
+                capture_output=True,
+                text=True,
+                timeout=3600,
+                check=False,
+                env=environment,
+            )
+    except subprocess.TimeoutExpired as exc:
+        raise LocalAIError(
+            "GGUF import exceeded one hour and was stopped. Ollama may still need "
+            "time to finish processing the model."
+        ) from exc
+    except OSError as exc:
+        raise LocalAIError(f"Could not run Ollama to import the GGUF model: {exc}") from exc
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        if detail:
+            detail = detail[-1000:]
+        raise LocalAIError(
+            "Ollama could not import the selected GGUF model."
+            + (f" {detail}" if detail else "")
+        )
+    return model_name

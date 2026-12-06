@@ -38,6 +38,13 @@ const osSupportStatus = document.querySelector("#os-support-status");
 const osUpdateLink = document.querySelector("#os-update-link");
 const deviceLifecycleLink = document.querySelector("#device-lifecycle-link");
 const osLifecycleSourceLink = document.querySelector("#os-lifecycle-source-link");
+const wireGuardPanel = document.querySelector("#wireguard-panel");
+const wireGuardStatus = document.querySelector("#wireguard-status");
+const wireGuardControls = document.querySelector("#wireguard-controls");
+const wireGuardImportButton = document.querySelector("#wireguard-import");
+const wireGuardConnectButton = document.querySelector("#wireguard-connect");
+const wireGuardDisconnectButton = document.querySelector("#wireguard-disconnect");
+const wireGuardForgetButton = document.querySelector("#wireguard-forget");
 const sessionStartedAt = performance.now();
 let installPrompt = null;
 let batteryManager = null;
@@ -48,6 +55,7 @@ let lastDnsTest = null;
 let eligibleBrowserCaches = [];
 let osLifecycleData = null;
 const androidNativeRequests = new Map();
+let wireGuardHasProfile = false;
 
 if (typeof window.__deviceGlanceNativeResponse !== "function") {
   window.__deviceGlanceNativeResponse = (requestId, result) => {
@@ -91,6 +99,14 @@ const hasNativeSnapshotStorage =
 saveSnapshotButton.hidden = !hasNativeSnapshotStorage;
 showSnapshotsButton.hidden = !hasNativeSnapshotStorage;
 snapshotManager.hidden = !hasNativeSnapshotStorage;
+const hasNativeWireGuard =
+  typeof window.DeviceGlanceNative?.supportsWireGuard === "function" &&
+  window.DeviceGlanceNative.supportsWireGuard();
+wireGuardPanel.hidden = !hasNativeSnapshotStorage;
+wireGuardControls.hidden = !hasNativeWireGuard;
+if (hasNativeSnapshotStorage && !hasNativeWireGuard) {
+  wireGuardStatus.textContent = "Embedded WireGuard is currently supported only in the Android app.";
+}
 
 function reportedOsVersion() {
   const nativeVersion = window.DeviceGlanceNative?.getOsVersion?.();
@@ -727,7 +743,7 @@ async function showStorage() {
 async function requestNative(action, payload = {}) {
   const bridge = window.DeviceGlanceNative;
   if (typeof bridge?.request !== "function") {
-    throw new Error("This native app does not provide the requested storage operation.");
+    throw new Error("This native app does not provide the requested operation.");
   }
   let reply;
   if (typeof bridge.requestAsync === "function") {
@@ -746,10 +762,80 @@ async function requestNative(action, payload = {}) {
   }
   const result = typeof reply === "string" ? JSON.parse(reply) : reply;
   if (!result || result.ok !== true) {
-    throw new Error(result?.error || "The native storage operation failed.");
+    throw new Error(result?.error || "The native operation failed.");
   }
   return result;
 }
+
+function updateWireGuardControls(state) {
+  wireGuardHasProfile = state.profileImported;
+  wireGuardImportButton.disabled = state.active;
+  wireGuardConnectButton.disabled = !state.profileImported || state.active;
+  wireGuardDisconnectButton.disabled = !state.active;
+  wireGuardForgetButton.disabled = !state.profileImported || state.active;
+}
+
+async function refreshWireGuardStatus() {
+  if (!hasNativeWireGuard) return;
+  try {
+    const state = await requestNative("getWireGuardStatus");
+    wireGuardStatus.textContent = state.active
+      ? "WireGuard is connecting or active; traffic follows the selected tunnel profile."
+      : state.profileImported
+        ? "Disconnected. A WireGuard profile is stored locally."
+        : "Disconnected. Import a WireGuard profile to begin.";
+    updateWireGuardControls(state);
+  } catch (error) {
+    wireGuardStatus.textContent = `Could not read VPN status: ${error.message || "unknown error"}`;
+  }
+}
+
+async function runWireGuardAction(action, pendingText, successText) {
+  for (const button of [
+    wireGuardImportButton,
+    wireGuardConnectButton,
+    wireGuardDisconnectButton,
+    wireGuardForgetButton,
+  ]) {
+    button.disabled = true;
+  }
+  wireGuardStatus.textContent = pendingText;
+  try {
+    await requestNative(action);
+    wireGuardStatus.textContent = successText;
+  } catch (error) {
+    wireGuardStatus.textContent = `WireGuard action failed: ${error.message || "unknown error"}`;
+  }
+  await refreshWireGuardStatus();
+}
+
+wireGuardImportButton.addEventListener("click", () => {
+  if (
+    wireGuardHasProfile &&
+    !window.confirm("Replace the saved WireGuard profile with a newly imported one?")
+  ) {
+    return;
+  }
+  runWireGuardAction(
+    "importWireGuardProfile",
+    "Choose a WireGuard .conf profile.",
+    "WireGuard profile imported into private app storage.",
+  );
+});
+wireGuardConnectButton.addEventListener("click", () => {
+  runWireGuardAction(
+    "startWireGuard",
+    "Requesting Android VPN permission and connecting…",
+    "WireGuard tunnel connected.",
+  );
+});
+wireGuardDisconnectButton.addEventListener("click", () => {
+  runWireGuardAction("stopWireGuard", "Disconnecting…", "WireGuard tunnel disconnected.");
+});
+wireGuardForgetButton.addEventListener("click", () => {
+  if (!window.confirm("Remove the saved WireGuard profile from this app?")) return;
+  runWireGuardAction("forgetWireGuardProfile", "Removing saved profile…", "WireGuard profile removed.");
+});
 
 async function loadOsLifecycle() {
   const product = osSupportProduct.value;
@@ -1459,6 +1545,7 @@ setInterval(updateSessionDuration, 1000);
 
 openLegalDisclosureFromHash();
 initializeOsSupport();
+if (hasNativeWireGuard) refreshWireGuardStatus();
 refreshReport();
 setAppInstallLink();
 setupInstallButton();

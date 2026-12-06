@@ -1,6 +1,7 @@
 import Darwin
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @main
@@ -148,6 +149,7 @@ private enum DeviceMetrics {
           const nativeBridge = Object.fromEntries(
             Object.entries(metrics).map(([name, value]) => [name, () => value])
           );
+          nativeBridge.supportsWireGuard = () => true;
           const pendingRequests = new Map();
           window.__deviceGlanceNativeResponse = (requestId, result) => {
             const pending = pendingRequests.get(requestId);
@@ -251,7 +253,9 @@ private enum DeviceMetricsError: Error {
     case invalidEncoding
 }
 
-private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler {
+private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler, UIDocumentPickerDelegate {
+    private var pendingWireGuardImport: (requestId: String, webView: WKWebView)?
+
     func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
@@ -263,6 +267,35 @@ private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler 
             let webView = message.webView
         else {
             NSLog("Ignored malformed DeviceGlance native request.")
+            return
+        }
+
+        if action == "importWireGuardProfile" {
+            presentWireGuardPicker(requestId: requestId, webView: webView)
+            return
+        }
+
+        if [
+            "getWireGuardStatus",
+            "startWireGuard",
+            "stopWireGuard",
+            "forgetWireGuardProfile"
+        ].contains(action) {
+            let completion: ([String: Any]) -> Void = { result in
+                DispatchQueue.main.async {
+                    self.respond(to: requestId, with: result, in: webView)
+                }
+            }
+            switch action {
+            case "getWireGuardStatus":
+                WireGuardVPNStore.status(completion: completion)
+            case "startWireGuard":
+                WireGuardVPNStore.connect(completion: completion)
+            case "stopWireGuard":
+                WireGuardVPNStore.disconnect(completion: completion)
+            default:
+                WireGuardVPNStore.forgetProfile(completion: completion)
+            }
             return
         }
 
@@ -344,6 +377,100 @@ private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler 
                 in: webView
             )
         }
+    }
+
+    private func presentWireGuardPicker(requestId: String, webView: WKWebView) {
+        guard pendingWireGuardImport == nil else {
+            respond(
+                to: requestId,
+                with: ["ok": false, "error": "A WireGuard profile import is already in progress."],
+                in: webView
+            )
+            return
+        }
+        guard let presenter = webView.window?.rootViewController else {
+            respond(
+                to: requestId,
+                with: ["ok": false, "error": "The profile picker could not be presented."],
+                in: webView
+            )
+            return
+        }
+        let contentType = UTType(filenameExtension: "conf") ?? .plainText
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [contentType],
+            asCopy: true
+        )
+        picker.delegate = self
+        pendingWireGuardImport = (requestId, webView)
+        presenter.present(picker, animated: true)
+    }
+
+    func documentPicker(
+        _ controller: UIDocumentPickerViewController,
+        didPickDocumentsAt urls: [URL]
+    ) {
+        guard let pending = pendingWireGuardImport else { return }
+        pendingWireGuardImport = nil
+        guard let url = urls.first else {
+            respond(
+                to: pending.requestId,
+                with: ["ok": false, "error": "No WireGuard profile was selected."],
+                in: pending.webView
+            )
+            return
+        }
+        do {
+            let data = try readWireGuardProfile(at: url)
+            WireGuardVPNStore.importProfile(data) { result in
+                DispatchQueue.main.async {
+                    self.respond(to: pending.requestId, with: result, in: pending.webView)
+                }
+            }
+        } catch {
+            respond(
+                to: pending.requestId,
+                with: ["ok": false, "error": error.localizedDescription],
+                in: pending.webView
+            )
+        }
+    }
+
+    private func readWireGuardProfile(at url: URL) throws -> Data {
+        guard let stream = InputStream(url: url) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        stream.open()
+        defer { stream.close() }
+
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while true {
+            let count = buffer.withUnsafeMutableBufferPointer { buffer -> Int in
+                guard let baseAddress = buffer.baseAddress else { return -1 }
+                return stream.read(baseAddress, maxLength: buffer.count)
+            }
+            if count < 0 {
+                throw stream.streamError ?? CocoaError(.fileReadUnknown)
+            }
+            if count == 0 {
+                return data
+            }
+            guard data.count + count <= 131_072 else {
+                throw WireGuardProfileError.tooLarge
+            }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard let pending = pendingWireGuardImport else { return }
+        pendingWireGuardImport = nil
+        respond(
+            to: pending.requestId,
+            with: ["ok": false, "error": "WireGuard profile import was cancelled."],
+            in: pending.webView
+        )
     }
 
     private func cacheDirectoryURL() throws -> URL {

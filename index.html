@@ -13,7 +13,7 @@
     <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="./icons/icon-180.png">
     <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js?v=22" defer></script>
+    <script src="./app.js?v=23" defer></script>
   </head>
   <body>
     <div class="page-shell">
@@ -194,6 +194,23 @@
             <a id="os-lifecycle-source-link" href="https://endoflife.date/" target="_blank" rel="noopener noreferrer">Lifecycle data source</a>
           </div>
           <p class="panel-note">The optional lookup contacts endoflife.date and sends only the selected OS family. It does not send your device model or installed version. Select the exact release yourself; browser apps may not expose it automatically. Lifecycle data is community-maintained and can miss edition, carrier, region, extended-support, or device-specific details; confirm with the manufacturer. Device model discontinuation is separate from OS-release support. If you choose the model-search link, it sends the reported model name to Google only when you click it. DeviceGlance never installs updates.</p>
+        </section>
+
+        <section class="health-card wireguard-card" id="wireguard-panel" aria-labelledby="wireguard-title" hidden>
+          <div class="health-heading">
+            <div>
+              <span class="section-kicker">OPTIONAL AND USER-CONFIGURED</span>
+              <h2 id="wireguard-title">WireGuard VPN</h2>
+            </div>
+          </div>
+          <p class="wireguard-status" id="wireguard-status" role="status" aria-live="polite">Checking VPN status…</p>
+          <div class="wireguard-controls" id="wireguard-controls">
+            <button class="secondary-button" id="wireguard-import" type="button">Import profile</button>
+            <button class="secondary-button" id="wireguard-connect" type="button" disabled>Connect</button>
+            <button class="secondary-button" id="wireguard-disconnect" type="button" disabled>Disconnect</button>
+            <button class="secondary-button" id="wireguard-forget" type="button" disabled>Forget profile</button>
+          </div>
+          <p class="panel-note">Available in the Android and iOS apps. Import a WireGuard .conf profile (up to 128 KB) from a VPN provider you trust; the operating system will ask you to approve the VPN configuration before connecting. Android stores the profile in private app storage; iOS stores it with the system VPN configuration. DeviceGlance does not provide VPN servers, verify provider privacy, or promise anonymity. Disconnect before switching VPN apps.</p>
         </section>
 
         <nav class="section-tabs" aria-label="Device information sections">

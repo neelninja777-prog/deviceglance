@@ -28,6 +28,7 @@ jobs:
       IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
       IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
       IOS_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      IOS_PACKET_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_BASE64 }}
       IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
       IOS_BUNDLE_IDENTIFIER: ${{ secrets.IOS_BUNDLE_IDENTIFIER }}
       IOS_EXPORT_METHOD: ${{ inputs.export_method }}
@@ -36,6 +37,10 @@ jobs:
         uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.19.x"
       - name: Prepare dashboard resources
         run: sh ios/DeviceGlance/prepare-web-assets.sh
       - name: Generate Xcode project
@@ -47,6 +52,7 @@ jobs:
           test -n "$IOS_CERTIFICATE_BASE64" || { echo "Missing IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 secret." >&2; exit 1; }
           test -n "$IOS_CERTIFICATE_PASSWORD" || { echo "Missing IOS_DISTRIBUTION_CERTIFICATE_PASSWORD secret." >&2; exit 1; }
           test -n "$IOS_PROFILE_BASE64" || { echo "Missing IOS_PROVISIONING_PROFILE_BASE64 secret." >&2; exit 1; }
+          test -n "$IOS_PACKET_TUNNEL_PROFILE_BASE64" || { echo "Missing IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_BASE64 secret." >&2; exit 1; }
           test -n "$IOS_TEAM_ID" || { echo "Missing IOS_TEAM_ID secret." >&2; exit 1; }
           test -n "$IOS_BUNDLE_IDENTIFIER" || { echo "Missing IOS_BUNDLE_IDENTIFIER secret." >&2; exit 1; }
 
@@ -55,12 +61,17 @@ jobs:
           CERTIFICATE_PATH="$RUNNER_TEMP/deviceglance-distribution.p12"
           PROFILE_PATH="$RUNNER_TEMP/deviceglance.mobileprovision"
           PROFILE_PLIST="$RUNNER_TEMP/deviceglance-profile.plist"
+          PACKET_PROFILE_PATH="$RUNNER_TEMP/deviceglance-packet-tunnel.mobileprovision"
+          PACKET_PROFILE_PLIST="$RUNNER_TEMP/deviceglance-packet-tunnel-profile.plist"
           printf 'IOS_CERTIFICATE_PATH=%s\n' "$CERTIFICATE_PATH" >> "$GITHUB_ENV"
           printf 'IOS_PROFILE_TEMP_PATH=%s\n' "$PROFILE_PATH" >> "$GITHUB_ENV"
           printf 'IOS_PROFILE_PLIST_PATH=%s\n' "$PROFILE_PLIST" >> "$GITHUB_ENV"
+          printf 'IOS_PACKET_PROFILE_TEMP_PATH=%s\n' "$PACKET_PROFILE_PATH" >> "$GITHUB_ENV"
+          printf 'IOS_PACKET_PROFILE_PLIST_PATH=%s\n' "$PACKET_PROFILE_PLIST" >> "$GITHUB_ENV"
 
           printf '%s' "$IOS_CERTIFICATE_BASE64" | base64 -D > "$CERTIFICATE_PATH"
           printf '%s' "$IOS_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+          printf '%s' "$IOS_PACKET_TUNNEL_PROFILE_BASE64" | base64 -D > "$PACKET_PROFILE_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           printf 'IOS_KEYCHAIN_PATH=%s\n' "$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -77,12 +88,21 @@ jobs:
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$PROFILE_PLIST")
           [[ "$PROFILE_UUID" =~ ^[[:xdigit:]-]{36}$ ]] || { echo "Provisioning profile has an invalid UUID." >&2; exit 1; }
           [[ "$PROFILE_NAME" != *$'\n'* && "$PROFILE_NAME" != *$'\r'* ]] || { echo "Provisioning profile has an invalid name." >&2; exit 1; }
+          security cms -D -i "$PACKET_PROFILE_PATH" > "$PACKET_PROFILE_PLIST"
+          PACKET_PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$PACKET_PROFILE_PLIST")
+          PACKET_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$PACKET_PROFILE_PLIST")
+          [[ "$PACKET_PROFILE_UUID" =~ ^[[:xdigit:]-]{36}$ ]] || { echo "Packet-tunnel profile has an invalid UUID." >&2; exit 1; }
+          [[ "$PACKET_PROFILE_NAME" != *$'\n'* && "$PACKET_PROFILE_NAME" != *$'\r'* ]] || { echo "Packet-tunnel profile has an invalid name." >&2; exit 1; }
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           INSTALLED_PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          INSTALLED_PACKET_PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/$PACKET_PROFILE_UUID.mobileprovision"
           cp "$PROFILE_PATH" "$INSTALLED_PROFILE_PATH"
+          cp "$PACKET_PROFILE_PATH" "$INSTALLED_PACKET_PROFILE_PATH"
           printf 'IOS_PROVISIONING_PROFILE_PATH=%s\n' "$INSTALLED_PROFILE_PATH" >> "$GITHUB_ENV"
+          printf 'IOS_PACKET_PROVISIONING_PROFILE_PATH=%s\n' "$INSTALLED_PACKET_PROFILE_PATH" >> "$GITHUB_ENV"
           printf 'IOS_PROFILE_NAME=%s\n' "$PROFILE_NAME" >> "$GITHUB_ENV"
-          rm "$CERTIFICATE_PATH" "$PROFILE_PATH" "$PROFILE_PLIST"
+          printf 'IOS_PACKET_TUNNEL_PROFILE_NAME=%s\n' "$PACKET_PROFILE_NAME" >> "$GITHUB_ENV"
+          rm "$CERTIFICATE_PATH" "$PROFILE_PATH" "$PROFILE_PLIST" "$PACKET_PROFILE_PATH" "$PACKET_PROFILE_PLIST"
       - name: Archive iOS app
         run: |
           xcodebuild archive \
@@ -93,8 +113,9 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Apple Distribution" \
             DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_NAME" \
-            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER"
+            APP_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER" \
+            IOS_PROFILE_NAME="$IOS_PROFILE_NAME" \
+            IOS_PACKET_TUNNEL_PROFILE_NAME="$IOS_PACKET_TUNNEL_PROFILE_NAME"
       - name: Create export options
         run: |
           python3 - <<'PY'
@@ -106,7 +127,9 @@ jobs:
               "teamID": os.environ["IOS_TEAM_ID"],
               "signingStyle": "manual",
               "provisioningProfiles": {
-                  os.environ["IOS_BUNDLE_IDENTIFIER"]: os.environ["IOS_PROFILE_NAME"]
+                  os.environ["IOS_BUNDLE_IDENTIFIER"]: os.environ["IOS_PROFILE_NAME"],
+                  os.environ["IOS_BUNDLE_IDENTIFIER"] + ".packet-tunnel":
+                      os.environ["IOS_PACKET_TUNNEL_PROFILE_NAME"]
               },
           }
           with open(os.path.join(os.environ["RUNNER_TEMP"], "ExportOptions.plist"), "wb") as stream:
@@ -177,10 +200,13 @@ jobs:
           if [ -n "${IOS_PROVISIONING_PROFILE_PATH:-}" ] && [ -f "$IOS_PROVISIONING_PROFILE_PATH" ]; then
             rm "$IOS_PROVISIONING_PROFILE_PATH"
           fi
+          if [ -n "${IOS_PACKET_PROVISIONING_PROFILE_PATH:-}" ] && [ -f "$IOS_PACKET_PROVISIONING_PROFILE_PATH" ]; then
+            rm "$IOS_PACKET_PROVISIONING_PROFILE_PATH"
+          fi
           if [ -n "${IOS_API_PRIVATE_KEY_PATH:-}" ] && [ -f "$IOS_API_PRIVATE_KEY_PATH" ]; then
             rm "$IOS_API_PRIVATE_KEY_PATH"
           fi
-          for file in "${IOS_CERTIFICATE_PATH:-}" "${IOS_PROFILE_TEMP_PATH:-}" "${IOS_PROFILE_PLIST_PATH:-}"; do
+          for file in "${IOS_CERTIFICATE_PATH:-}" "${IOS_PROFILE_TEMP_PATH:-}" "${IOS_PROFILE_PLIST_PATH:-}" "${IOS_PACKET_PROFILE_TEMP_PATH:-}" "${IOS_PACKET_PROFILE_PLIST_PATH:-}"; do
             if [ -n "$file" ] && [ -f "$file" ]; then
               rm "$file"
             fi

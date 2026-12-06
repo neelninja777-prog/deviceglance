@@ -27,6 +27,7 @@ import android.view.WindowManager;
 import android.util.DisplayMetrics;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.net.VpnService;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -53,8 +54,13 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
+    private static final int REQUEST_WIREGUARD_PROFILE = 2401;
+    private static final int REQUEST_WIREGUARD_PERMISSION = 2402;
+
     private WebView webView;
     private DeviceGlanceBridge nativeBridge;
+    private String pendingWireGuardProfileRequest;
+    private String pendingWireGuardStartRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,6 +117,79 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_WIREGUARD_PROFILE) {
+            String requestId = pendingWireGuardProfileRequest;
+            pendingWireGuardProfileRequest = null;
+            if (requestId == null || nativeBridge == null) {
+                return;
+            }
+            Uri profileUri = data == null ? null : data.getData();
+            if (resultCode != RESULT_OK || profileUri == null) {
+                nativeBridge.respondError(requestId, "No WireGuard profile was imported.");
+                return;
+            }
+            nativeBridge.importWireGuardProfile(requestId, profileUri);
+        } else if (requestCode == REQUEST_WIREGUARD_PERMISSION) {
+            String requestId = pendingWireGuardStartRequest;
+            pendingWireGuardStartRequest = null;
+            if (requestId == null || nativeBridge == null) {
+                return;
+            }
+            if (resultCode != RESULT_OK) {
+                nativeBridge.respondError(requestId, "Android VPN permission was not granted.");
+                return;
+            }
+            nativeBridge.startWireGuard(requestId);
+        }
+    }
+
+    private void requestWireGuardProfile(String requestId) {
+        runOnUiThread(() -> {
+            if (pendingWireGuardProfileRequest != null) {
+                nativeBridge.respondError(requestId, "A WireGuard profile import is already in progress.");
+                return;
+            }
+            pendingWireGuardProfileRequest = requestId;
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.setType("*/*");
+            try {
+                startActivityForResult(picker, REQUEST_WIREGUARD_PROFILE);
+            } catch (ActivityNotFoundException exception) {
+                pendingWireGuardProfileRequest = null;
+                nativeBridge.respondError(requestId, "No file picker is available on this device.");
+            }
+        });
+    }
+
+    private void requestWireGuardStart(String requestId) {
+        runOnUiThread(() -> {
+            if (pendingWireGuardStartRequest != null) {
+                nativeBridge.respondError(requestId, "A WireGuard connection request is already in progress.");
+                return;
+            }
+            if (!nativeBridge.wireGuard.hasProfile()) {
+                nativeBridge.respondError(requestId, "Import a WireGuard profile before connecting.");
+                return;
+            }
+            Intent permissionIntent = VpnService.prepare(this);
+            if (permissionIntent == null) {
+                nativeBridge.startWireGuard(requestId);
+                return;
+            }
+            pendingWireGuardStartRequest = requestId;
+            try {
+                startActivityForResult(permissionIntent, REQUEST_WIREGUARD_PERMISSION);
+            } catch (ActivityNotFoundException exception) {
+                pendingWireGuardStartRequest = null;
+                nativeBridge.respondError(requestId, "Android VPN permission could not be requested.");
+            }
+        });
+    }
+
+    @Override
     protected void onDestroy() {
         if (nativeBridge != null) {
             nativeBridge.close();
@@ -123,29 +202,78 @@ public final class MainActivity extends Activity {
 
         private final Activity activity;
         private final WebView webView;
+        private final WireGuardController wireGuard;
         private final ExecutorService requestExecutor =
             Executors.newSingleThreadExecutor();
 
         private DeviceGlanceBridge(Activity activity, WebView webView) {
             this.activity = activity;
             this.webView = webView;
+            this.wireGuard = WireGuardController.shared(activity);
         }
 
         @JavascriptInterface
         public void requestAsync(String requestId, String action, String payload) {
+            if ("importWireGuardProfile".equals(action)) {
+                activity.requestWireGuardProfile(requestId);
+                return;
+            }
+            if ("startWireGuard".equals(action)) {
+                activity.requestWireGuardStart(requestId);
+                return;
+            }
             requestExecutor.execute(() -> {
-                String result = request(action, payload);
-                String script = "window.__deviceGlanceNativeResponse("
-                    + JSONObject.quote(requestId)
-                    + ", "
-                    + result
-                    + ")";
-                activity.runOnUiThread(() -> {
-                    if (!activity.isFinishing() && !activity.isDestroyed()) {
-                        webView.evaluateJavascript(script, null);
-                    }
-                });
+                respond(requestId, request(action, payload));
             });
+        }
+
+        private void respond(String requestId, String result) {
+            String script = "window.__deviceGlanceNativeResponse("
+                + JSONObject.quote(requestId)
+                + ", "
+                + result
+                + ")";
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing() && !activity.isDestroyed()) {
+                    webView.evaluateJavascript(script, null);
+                }
+            });
+        }
+
+        private void respondError(String requestId, String message) {
+            try {
+                respond(
+                    requestId,
+                    new JSONObject().put("ok", false).put("error", message).toString()
+                );
+            } catch (org.json.JSONException exception) {
+                throw new IllegalStateException("Could not report the WireGuard error.", exception);
+            }
+        }
+
+        private void importWireGuardProfile(String requestId, Uri uri) {
+            requestExecutor.execute(() -> {
+                try {
+                    respond(requestId, wireGuard.importProfile(uri).toString());
+                } catch (IOException | org.json.JSONException exception) {
+                    respondError(requestId, exception.getMessage());
+                }
+            });
+        }
+
+        private void startWireGuard(String requestId) {
+            requestExecutor.execute(() -> {
+                try {
+                    respond(requestId, wireGuard.start().toString());
+                } catch (IOException | org.json.JSONException exception) {
+                    respondError(requestId, exception.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean supportsWireGuard() {
+            return true;
         }
 
         private void close() {
@@ -158,6 +286,15 @@ public final class MainActivity extends Activity {
                 JSONObject arguments = new JSONObject(payload == null ? "{}" : payload);
                 if ("loadOsLifecycle".equals(action)) {
                     return loadOsLifecycle(arguments).toString();
+                }
+                if ("getWireGuardStatus".equals(action)) {
+                    return wireGuard.status().toString();
+                }
+                if ("stopWireGuard".equals(action)) {
+                    return wireGuard.stop().toString();
+                }
+                if ("forgetWireGuardProfile".equals(action)) {
+                    return wireGuard.forgetProfile().toString();
                 }
                 if ("saveSnapshot".equals(action)
                     || "listSnapshots".equals(action)
@@ -194,7 +331,9 @@ public final class MainActivity extends Activity {
                             "error",
                             ("loadOsLifecycle".equals(action)
                                 ? "Lifecycle lookup failed: "
-                                : "Native storage operation failed: ")
+                                : action.contains("WireGuard")
+                                    ? "WireGuard operation failed: "
+                                    : "Native storage operation failed: ")
                                 + exception.getMessage()
                         )
                         .toString();

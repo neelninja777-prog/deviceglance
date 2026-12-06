@@ -435,6 +435,23 @@ class LocalAITests(unittest.TestCase):
         connection.close.assert_called_once()
 
     @patch("local_ai.http.client.HTTPConnection")
+    def test_uses_the_selected_local_model(self, connection_factory: Mock) -> None:
+        connection = connection_factory.return_value
+        connection.getresponse.return_value.status = 200
+        connection.getresponse.return_value.read.return_value = b'{"response":"Local answer."}'
+
+        answer = local_ai.answer_question(
+            {"Device model": "Test Laptop"},
+            "Explain the RAM reading.",
+            model_name="deviceglance-test-model",
+        )
+
+        self.assertEqual(answer, "Local answer.")
+        request_payload = json.loads(connection.request.call_args.kwargs["body"])
+        self.assertEqual(request_payload["model"], "deviceglance-test-model")
+        connection_factory.assert_called_once_with("127.0.0.1", 11434, timeout=90)
+
+    @patch("local_ai.http.client.HTTPConnection")
     def test_reports_unavailable_local_model_without_fallback(self, connection_factory: Mock) -> None:
         connection_factory.return_value.request.side_effect = OSError("refused")
 
@@ -448,6 +465,53 @@ class LocalAITests(unittest.TestCase):
             local_ai.answer_question({"Device model": "Test"}, " ")
         with self.assertRaises(ValueError):
             local_ai.answer_question({"Device model": "Test"}, "x" * 1201)
+        with self.assertRaises(ValueError):
+            local_ai.answer_question(
+                {"Device model": "Test"},
+                "Explain the CPU reading.",
+                model_name="bad model name",
+            )
+
+    @patch("local_ai.subprocess.run")
+    @patch("local_ai.shutil.which", return_value="/usr/bin/ollama")
+    def test_imports_user_gguf_through_local_ollama(
+        self,
+        _which: Mock,
+        run: Mock,
+    ) -> None:
+        captured: dict[str, str] = {}
+
+        def finish_import(command: list[str], **_options: object) -> Mock:
+            modelfile = Path(command[command.index("-f") + 1])
+            captured["content"] = modelfile.read_text(encoding="utf-8")
+            return Mock(returncode=0, stdout="", stderr="")
+
+        run.side_effect = finish_import
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model_path = Path(temporary_directory) / "custom model.gguf"
+            model_path.write_bytes(b"GGUF")
+
+            model_name = local_ai.import_gguf_model(model_path)
+
+            command = run.call_args.args[0]
+            options = run.call_args.kwargs
+            self.assertEqual(command[:2], ["/usr/bin/ollama", "create"])
+            self.assertRegex(model_name, r"^deviceglance-custom-model-[0-9a-f]{8}$")
+            self.assertEqual(options["timeout"], 3600)
+            self.assertFalse(options.get("shell", False))
+            self.assertEqual(options["env"]["OLLAMA_HOST"], "127.0.0.1:11434")
+            self.assertEqual(
+                captured["content"],
+                f'FROM "{model_path.resolve()}"\n',
+            )
+
+    @patch("local_ai.shutil.which", return_value=None)
+    def test_requires_local_ollama_to_import_gguf(self, _which: Mock) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model_path = Path(temporary_directory) / "model.gguf"
+            model_path.write_bytes(b"GGUF")
+            with self.assertRaisesRegex(local_ai.LocalAIError, "Ollama command-line tool"):
+                local_ai.import_gguf_model(model_path)
 
 
 class SecurityDiagnosticsTests(unittest.TestCase):

@@ -67,18 +67,32 @@ model with `ollama pull llama3.2`, and make sure its local service is running.
 DeviceGlance sends the question and current report only to `127.0.0.1:11434`;
 it does not use a cloud provider or retain AI prompts as scan history. Local
 model answers may be inaccurate and should be checked before acting. Model
-download/setup is optional; the ordinary diagnostics work without it. The
-assistant is currently available in the desktop app only. Native Android/iOS
-on-device models and user-imported GGUF weights are not implemented; the mobile
-apps and browser/PWA do not send prompts to a cloud AI service.
+download/setup is optional; the ordinary diagnostics work without it. In the
+desktop app, **Import GGUF model** adds a user-selected model to Ollama's local
+model store. Import runs locally and can require substantial disk space and
+time; imported models remain managed by Ollama. The local assistant and GGUF
+import are desktop-only. Native Android/iOS on-device models are not
+implemented, and the mobile apps and browser/PWA do not send prompts to a
+cloud AI service.
 
 ## Optional VPN
 
-An embedded WireGuard tunnel is not included in this build. DeviceGlance does not
-import VPN profiles, create a tunnel, or change network routes. Native Android
-VPN service integration and the signed iOS Network Extension required for an
-embedded tunnel have not been implemented; Windows/Linux VPN support is also
-not provided by DeviceGlance.
+The Android and iOS apps can import one WireGuard `.conf` profile and connect
+through their operating-system VPN approval flow. Android stores the profile in
+private app storage; iOS saves it with the system VPN configuration. DeviceGlance
+does not upload the profile. Use one from a VPN provider you trust; DeviceGlance
+does not provide VPN servers, validate provider privacy claims, or guarantee
+anonymity. Disconnect before switching VPN apps. The Android implementation
+uses the official WireGuard tunnel library under Apache-2.0
+([source and license](https://github.com/WireGuard/wireguard-android)). The
+embedded VPN is limited to Android and iOS; Windows and Linux integrations are
+not implemented.
+
+Signed iOS distribution requires both the app provisioning profile and a
+separate provisioning profile for the `com.deviceglance.ios.packet-tunnel`
+Network Extension. The signed-IPA workflow expects this extension profile in
+the `IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_BASE64` GitHub Actions secret; both
+profiles must include the Network Extension capability for your Apple team.
 
 ## Run from source
 
