@@ -627,6 +627,8 @@ class HardwareDiagnosticsTests(unittest.TestCase):
         powershell_command = command.call_args.args[0][-1]
         self.assertIn("Get-CimInstance Win32_PhysicalMemory", powershell_command)
         self.assertIn("Get-PhysicalDisk", powershell_command)
+        self.assertIn("BatteryStaticData", powershell_command)
+        self.assertIn("BatteryFullChargedCapacity", powershell_command)
         self.assertNotIn("SerialNumber", powershell_command)
 
 

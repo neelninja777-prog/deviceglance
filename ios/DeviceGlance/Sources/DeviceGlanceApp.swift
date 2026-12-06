@@ -21,6 +21,7 @@ private struct DeviceGlanceWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         let contentController = WKUserContentController()
+        contentController.add(DeviceGlanceNativeHandler(), name: "deviceGlanceNative")
 
         do {
             let script = try DeviceMetrics.javascript()
@@ -125,6 +126,7 @@ private enum DeviceMetrics {
             "getBatteryLevel": batteryLevel >= 0
                 ? String(Int((batteryLevel * 100).rounded()))
                 : "",
+            "getBatteryWear": "Battery wear and cycle count are not exposed to iOS apps. Check Settings → Battery → Battery Health & Charging.",
             "isBatteryCharging": UIDevice.current.batteryState == .charging
                 || UIDevice.current.batteryState == .full,
             "getWifiPrivateIPAddress": wifiIPv4Address,
@@ -143,9 +145,31 @@ private enum DeviceMetrics {
         return """
         (() => {
           const metrics = \(json);
-          window.DeviceGlanceNative = Object.fromEntries(
+          const nativeBridge = Object.fromEntries(
             Object.entries(metrics).map(([name, value]) => [name, () => value])
           );
+          const pendingRequests = new Map();
+          window.__deviceGlanceNativeResponse = (requestId, result) => {
+            const pending = pendingRequests.get(requestId);
+            if (!pending) return;
+            pendingRequests.delete(requestId);
+            pending.resolve(result);
+          };
+          nativeBridge.request = (action, payloadJson = "{}") => new Promise((resolve, reject) => {
+            const requestId = `deviceglance-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            pendingRequests.set(requestId, { resolve, reject });
+            try {
+              window.webkit.messageHandlers.deviceGlanceNative.postMessage({
+                id: requestId,
+                action,
+                payload: JSON.parse(payloadJson)
+              });
+            } catch (error) {
+              pendingRequests.delete(requestId);
+              reject(error);
+            }
+          });
+          window.DeviceGlanceNative = nativeBridge;
         })();
         """
     }
@@ -225,4 +249,246 @@ private enum DeviceMetrics {
 
 private enum DeviceMetricsError: Error {
     case invalidEncoding
+}
+
+private final class DeviceGlanceNativeHandler: NSObject, WKScriptMessageHandler {
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard
+            let body = message.body as? [String: Any],
+            let requestId = body["id"] as? String,
+            let action = body["action"] as? String,
+            let webView = message.webView
+        else {
+            NSLog("Ignored malformed DeviceGlance native request.")
+            return
+        }
+
+        if [
+            "saveSnapshot",
+            "listSnapshots",
+            "loadSnapshot",
+            "deleteSnapshot"
+        ].contains(action) {
+            do {
+                let payload = body["payload"] as? [String: Any] ?? [:]
+                let result = try SnapshotStore().execute(action: action, payload: payload)
+                respond(to: requestId, with: result, in: webView)
+            } catch {
+                respond(
+                    to: requestId,
+                    with: ["ok": false, "error": error.localizedDescription],
+                    in: webView
+                )
+            }
+            return
+        }
+
+        if action == "loadOsLifecycle" {
+            loadOsLifecycle(
+                payload: body["payload"] as? [String: Any] ?? [:],
+                requestId: requestId,
+                webView: webView
+            )
+            return
+        }
+
+        switch action {
+        case "getAppCacheUsage":
+            do {
+                let bytes = try cacheDirectorySize()
+                respond(
+                    to: requestId,
+                    with: [
+                        "ok": true,
+                        "bytes": bytes,
+                        "sizeKnown": false,
+                        "canClear": true
+                    ],
+                    in: webView
+                )
+            } catch {
+                respond(
+                    to: requestId,
+                    with: ["ok": false, "error": "Could not inspect the app cache: \(error.localizedDescription)"],
+                    in: webView
+                )
+            }
+        case "clearAppCache":
+            do {
+                let removedBytes = try clearCacheDirectory()
+                WKWebsiteDataStore.default().removeData(
+                    ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+                    modifiedSince: .distantPast
+                ) { [weak webView] in
+                    guard let webView else { return }
+                    self.respond(
+                        to: requestId,
+                        with: ["ok": true, "removedBytes": removedBytes],
+                        in: webView
+                    )
+                }
+            } catch {
+                respond(
+                    to: requestId,
+                    with: ["ok": false, "error": "Could not clear the app cache: \(error.localizedDescription)"],
+                    in: webView
+                )
+            }
+        default:
+            respond(
+                to: requestId,
+                with: ["ok": false, "error": "Unsupported native storage action."],
+                in: webView
+            )
+        }
+    }
+
+    private func cacheDirectoryURL() throws -> URL {
+        guard let url = FileManager.default.urls(
+            for: .cachesDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return url
+    }
+
+    private func loadOsLifecycle(
+        payload: [String: Any],
+        requestId: String,
+        webView: WKWebView
+    ) {
+        let products: Set<String> = [
+            "android", "ios", "macos", "windows", "ubuntu", "debian", "fedora"
+        ]
+        guard let product = payload["product"] as? String,
+              products.contains(product),
+              let url = URL(
+                string: "https://endoflife.date/api/v1/products/\(product)"
+              )
+        else {
+            respond(
+                to: requestId,
+                with: ["ok": false, "error": "Unsupported operating-system family."],
+                in: webView
+            )
+            return
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("DeviceGlance/1.0", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let result: [String: Any]
+            if let error {
+                result = [
+                    "ok": false,
+                    "error": "Lifecycle lookup failed: \(error.localizedDescription)"
+                ]
+            } else if let response = response as? HTTPURLResponse,
+                      response.statusCode == 200,
+                      let data,
+                      data.count <= 500_000,
+                      let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let lifecycle = body["result"] as? [String: Any],
+                      let releases = lifecycle["releases"] as? [[String: Any]],
+                      !releases.isEmpty
+            {
+                result = ["ok": true, "result": lifecycle]
+            } else {
+                result = [
+                    "ok": false,
+                    "error": "Lifecycle service returned an invalid, oversized, or unsuccessful response."
+                ]
+            }
+            DispatchQueue.main.async {
+                self.respond(to: requestId, with: result, in: webView)
+            }
+        }.resume()
+    }
+
+    private func cacheDirectorySize() throws -> Int64 {
+        let directory = try cacheDirectoryURL()
+        let children = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        )
+        return try children.reduce(Int64.zero) { total, child in
+            total + (try itemSize(child))
+        }
+    }
+
+    private func itemSize(_ url: URL) throws -> Int64 {
+        let values = try url.resourceValues(forKeys: [
+            .isDirectoryKey,
+            .isSymbolicLinkKey,
+            .fileSizeKey
+        ])
+        if values.isSymbolicLink == true {
+            return 0
+        }
+        guard values.isDirectory == true else {
+            return Int64(values.fileSize ?? 0)
+        }
+        let children = try FileManager.default.contentsOfDirectory(
+            at: url,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        )
+        return try children.reduce(Int64.zero) { total, child in
+            total + (try itemSize(child))
+        }
+    }
+
+    private func clearCacheDirectory() throws -> Int64 {
+        let directory = try cacheDirectoryURL()
+        let children = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        )
+        var removedBytes: Int64 = 0
+        for child in children {
+            removedBytes += try itemSize(child)
+            try FileManager.default.removeItem(at: child)
+        }
+        return removedBytes
+    }
+
+    private func respond(
+        to requestId: String,
+        with result: [String: Any],
+        in webView: WKWebView
+    ) {
+        do {
+            let resultData = try JSONSerialization.data(
+                withJSONObject: result,
+                options: [.sortedKeys]
+            )
+            guard let resultJSON = String(data: resultData, encoding: .utf8) else {
+                throw DeviceMetricsError.invalidEncoding
+            }
+            let requestIdJSON = try JSONSerialization.data(
+                withJSONObject: requestId,
+                options: [.fragmentsAllowed]
+            )
+            guard let quotedRequestId = String(data: requestIdJSON, encoding: .utf8) else {
+                throw DeviceMetricsError.invalidEncoding
+            }
+            webView.evaluateJavaScript(
+                "window.__deviceGlanceNativeResponse(\(quotedRequestId), \(resultJSON))"
+            ) { _, error in
+                if let error {
+                    NSLog("Could not return native storage result: %@", error.localizedDescription)
+                }
+            }
+        } catch {
+            NSLog("Could not serialize native storage result: %@", error.localizedDescription)
+        }
+    }
 }

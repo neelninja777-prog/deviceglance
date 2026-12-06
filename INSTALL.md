@@ -28,6 +28,37 @@ operating-system tools. It does not enable, configure, or replace a firewall.
 Use the operating system's security settings to manage firewall protection;
 an enabled firewall is only one part of device security.
 
+On the web dashboard, **Storage cleaner** can remove only DeviceGlance's
+versioned offline app-shell caches. On Android/iOS, native cleanup is limited
+to DeviceGlance temporary cache. Cleanup is opt-in and does not delete saved
+SQLite snapshots, personal files, or another app's data. The browser may not
+report exact per-cache sizes.
+
+The shared dashboard offers local SQLite snapshot save/review/delete in the
+Android and iOS apps. The browser/PWA keeps its existing JSON export because
+the browser cannot write to the native SQLite database. Snapshots can include
+private network details; saving is manual. The iOS snapshot database is excluded
+from device backups.
+
+Battery wear is distinct from charge level. The opt-in desktop hardware scan
+reports battery cycle count/condition/maximum capacity when macOS exposes them,
+estimates Linux full-charge capacity against design capacity when sysfs
+provides both values, and estimates Windows full-charge capacity from its WMI
+battery providers when available. These are read-only estimates, not a repair
+diagnosis. Android/iOS and ordinary browsers do not expose enough public data
+for DeviceGlance to calculate wear; use the manufacturer's battery settings or
+diagnostics.
+
+**OS updates & end of support** includes official update links and an optional
+on-demand lifecycle lookup. It contacts endoflife.date only after the user
+selects **Load lifecycle data online**, sending the selected OS family but not
+the device model or installed release. The user selects the release; where a
+mobile native API reports its release, DeviceGlance can preselect it. Lifecycle
+records are community-maintained, may not cover editions/carriers/device
+models, and should be confirmed with the OS or device manufacturer. DeviceGlance
+does not install updates or assert that a device model is discontinued unless
+the manufacturer confirms it.
+
 ## Optional local AI assistant
 
 The desktop app's **AI assistant** can analyze the current report using the
@@ -37,7 +68,17 @@ DeviceGlance sends the question and current report only to `127.0.0.1:11434`;
 it does not use a cloud provider or retain AI prompts as scan history. Local
 model answers may be inaccurate and should be checked before acting. Model
 download/setup is optional; the ordinary diagnostics work without it. The
-assistant is currently available in the desktop app, not the mobile web view.
+assistant is currently available in the desktop app only. Native Android/iOS
+on-device models and user-imported GGUF weights are not implemented; the mobile
+apps and browser/PWA do not send prompts to a cloud AI service.
+
+## Optional VPN
+
+An embedded WireGuard tunnel is not included in this build. DeviceGlance does not
+import VPN profiles, create a tunnel, or change network routes. Native Android
+VPN service integration and the signed iOS Network Extension required for an
+embedded tunnel have not been implemented; Windows/Linux VPN support is also
+not provided by DeviceGlance.
 
 ## Run from source
 

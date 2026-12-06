@@ -19,6 +19,25 @@ const healthSearchLink = document.querySelector("#health-search-link");
 const healthSearchStatus = document.querySelector("#health-search-status");
 const feedbackForm = document.querySelector("#feedback-form");
 const feedbackStatus = document.querySelector("#feedback-status");
+const scanAppCacheButton = document.querySelector("#scan-app-cache-button");
+const clearAppCacheButton = document.querySelector("#clear-app-cache-button");
+const storageCleanerStatus = document.querySelector("#storage-cleaner-status");
+const saveSnapshotButton = document.querySelector("#save-snapshot-button");
+const showSnapshotsButton = document.querySelector("#show-snapshots-button");
+const snapshotManager = document.querySelector("#snapshot-manager");
+const refreshSnapshotsButton = document.querySelector("#refresh-snapshots-button");
+const snapshotStatus = document.querySelector("#snapshot-status");
+const snapshotList = document.querySelector("#snapshot-list");
+const snapshotDetail = document.querySelector("#snapshot-detail");
+const osSupportProduct = document.querySelector("#os-support-product");
+const osSupportRelease = document.querySelector("#os-support-release");
+const loadOsLifecycleButton = document.querySelector("#load-os-lifecycle-button");
+const checkOsSupportButton = document.querySelector("#check-os-support-button");
+const osSupportCurrent = document.querySelector("#os-support-current");
+const osSupportStatus = document.querySelector("#os-support-status");
+const osUpdateLink = document.querySelector("#os-update-link");
+const deviceLifecycleLink = document.querySelector("#device-lifecycle-link");
+const osLifecycleSourceLink = document.querySelector("#os-lifecycle-source-link");
 const sessionStartedAt = performance.now();
 let installPrompt = null;
 let batteryManager = null;
@@ -26,6 +45,102 @@ let batteryPromise = null;
 let batteryListenersAttached = false;
 let networkListenersAttached = false;
 let lastDnsTest = null;
+let eligibleBrowserCaches = [];
+let osLifecycleData = null;
+const androidNativeRequests = new Map();
+
+if (typeof window.__deviceGlanceNativeResponse !== "function") {
+  window.__deviceGlanceNativeResponse = (requestId, result) => {
+    const resolve = androidNativeRequests.get(requestId);
+    if (!resolve) return;
+    androidNativeRequests.delete(requestId);
+    resolve(result);
+  };
+}
+
+const osLifecycleProducts = new Set([
+  "android",
+  "ios",
+  "macos",
+  "windows",
+  "ubuntu",
+  "debian",
+  "fedora",
+]);
+const osUpdateLinks = {
+  android: "https://support.google.com/android/answer/7680439?hl=en",
+  ios: "https://support.apple.com/en-us/118575",
+  macos: "https://support.apple.com/en-us/108382",
+  windows: "https://support.microsoft.com/windows/install-windows-updates-3c5ae7fc-9fb5-9af7-1983-b5e0412c556a",
+  ubuntu: "https://ubuntu.com/tutorials/upgrading-ubuntu-desktop",
+  debian: "https://www.debian.org/releases/",
+  fedora: "https://docs.fedoraproject.org/en-US/quick-docs/upgrading-fedora-new-release/",
+};
+const deviceSupportLinks = {
+  android: "https://support.google.com/android/",
+  ios: "https://support.apple.com/en-us/102772",
+  macos: "https://support.apple.com/en-us/102772",
+  windows: "https://learn.microsoft.com/en-us/lifecycle/products/",
+  ubuntu: "https://ubuntu.com/about/release-cycle",
+  debian: "https://www.debian.org/releases/",
+  fedora: "https://docs.fedoraproject.org/en-US/releases/lifecycle/",
+};
+
+const hasNativeSnapshotStorage =
+  typeof window.DeviceGlanceNative?.request === "function";
+saveSnapshotButton.hidden = !hasNativeSnapshotStorage;
+showSnapshotsButton.hidden = !hasNativeSnapshotStorage;
+snapshotManager.hidden = !hasNativeSnapshotStorage;
+
+function reportedOsVersion() {
+  const nativeVersion = window.DeviceGlanceNative?.getOsVersion?.();
+  return nativeVersion || `${platformInfo()} (full OS version not shared by this browser)`;
+}
+
+function setOsSupportProduct(product) {
+  if (!osLifecycleProducts.has(product)) return;
+  osSupportProduct.value = product;
+  osUpdateLink.href = osUpdateLinks[product];
+  osLifecycleSourceLink.href = `https://endoflife.date/${product}`;
+  const model = window.DeviceGlanceNative?.getDeviceName?.();
+  const genericModels = new Set(["iPhone", "iPad", "iPod touch", "Android device", "Mac computer"]);
+  const specificModel = model && !genericModels.has(model) ? model : null;
+  deviceLifecycleLink.href = specificModel
+    ? `https://www.google.com/search?q=${encodeURIComponent(`${model} official support end of life`)}`
+    : deviceSupportLinks[product];
+  deviceLifecycleLink.textContent = specificModel
+    ? "Search manufacturer support for this model"
+    : "Open OS/device support information";
+}
+
+function detectedReleaseName(product) {
+  const version = reportedOsVersion();
+  const patterns = {
+    android: /Android\s+(\d+)/i,
+    ios: /(?:iOS|iPadOS)\s+(\d+)/i,
+    macos: /macOS\s+(\d+)/i,
+    ubuntu: /Ubuntu\s+(\d+\.\d+)/i,
+    debian: /Debian\s+(\d+)/i,
+    fedora: /Fedora\s+(\d+)/i,
+  };
+  const match = patterns[product]?.exec(version);
+  return match?.[1] || null;
+}
+
+function initializeOsSupport() {
+  osSupportCurrent.textContent = `Reported operating system: ${reportedOsVersion()}`;
+  const platform = platformInfo().toLowerCase();
+  const product = platform.includes("android")
+    ? "android"
+    : platform.includes("ios") || platform.includes("ipad")
+      ? "ios"
+      : platform.includes("mac")
+        ? "macos"
+        : platform.includes("windows")
+          ? "windows"
+          : null;
+  if (product) setOsSupportProduct(product);
+}
 
 function setValue(id, value, detail) {
   const valueElement = document.querySelector(`#${id}-value`);
@@ -552,6 +667,8 @@ function showNativeBattery() {
 }
 
 async function showBattery() {
+  const nativeWear = window.DeviceGlanceNative?.getBatteryWear?.();
+  setValue("battery-wear", nativeWear || "Not exposed by this browser");
   if (!navigator.getBattery) {
     if (showNativeBattery()) {
       return;
@@ -605,6 +722,202 @@ async function showStorage() {
     setValue("storage-quota", "Not shared");
   }
   renderHealthCheck();
+}
+
+async function requestNative(action, payload = {}) {
+  const bridge = window.DeviceGlanceNative;
+  if (typeof bridge?.request !== "function") {
+    throw new Error("This native app does not provide the requested storage operation.");
+  }
+  let reply;
+  if (typeof bridge.requestAsync === "function") {
+    const requestId = `deviceglance-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    reply = await new Promise((resolve, reject) => {
+      androidNativeRequests.set(requestId, resolve);
+      try {
+        bridge.requestAsync(requestId, action, JSON.stringify(payload));
+      } catch (error) {
+        androidNativeRequests.delete(requestId);
+        reject(error);
+      }
+    });
+  } else {
+    reply = await bridge.request(action, JSON.stringify(payload));
+  }
+  const result = typeof reply === "string" ? JSON.parse(reply) : reply;
+  if (!result || result.ok !== true) {
+    throw new Error(result?.error || "The native storage operation failed.");
+  }
+  return result;
+}
+
+async function loadOsLifecycle() {
+  const product = osSupportProduct.value;
+  if (!osLifecycleProducts.has(product)) {
+    osSupportStatus.textContent = "Choose a supported operating-system family.";
+    return;
+  }
+  loadOsLifecycleButton.disabled = true;
+  checkOsSupportButton.disabled = true;
+  osSupportStatus.textContent = "Requesting lifecycle data for the selected OS family…";
+  try {
+    let result;
+    if (typeof window.DeviceGlanceNative?.request === "function") {
+      result = await requestNative("loadOsLifecycle", { product });
+    } else {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(
+          `https://endoflife.date/api/v1/products/${encodeURIComponent(product)}`,
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (!response.ok) {
+          throw new Error(`Lifecycle service returned HTTP ${response.status}.`);
+        }
+        const body = await response.text();
+        if (body.length > 500_000) {
+          throw new Error("Lifecycle data exceeded the size limit.");
+        }
+        result = JSON.parse(body);
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+    const data = result.result || result;
+    if (!Array.isArray(data.releases) || data.releases.length === 0) {
+      throw new Error("The lifecycle service did not return release information.");
+    }
+    osLifecycleData = data;
+    osSupportRelease.replaceChildren(new Option("Choose installed release…", ""));
+    for (const release of data.releases) {
+      const option = document.createElement("option");
+      option.value = release.name;
+      option.textContent = release.label || release.name;
+      osSupportRelease.append(option);
+    }
+    osSupportRelease.disabled = false;
+    const detectedRelease = detectedReleaseName(product);
+    const detectedCycle = detectedRelease
+      ? data.releases.find((release) => release.name === detectedRelease)
+      : null;
+    if (detectedCycle) {
+      osSupportRelease.value = detectedCycle.name;
+      checkOsSupportButton.disabled = false;
+      checkOsLifecycle();
+    } else {
+      checkOsSupportButton.disabled = true;
+      osSupportStatus.textContent =
+        `Loaded ${data.releases.length} release records for ${data.label || product}. Choose the installed release to check its reported lifecycle.`;
+    }
+  } catch (error) {
+    console.error("Could not load OS lifecycle data:", error);
+    osSupportStatus.textContent =
+      `Lifecycle data could not be loaded: ${error.message || "unknown error"}`;
+  } finally {
+    loadOsLifecycleButton.disabled = false;
+  }
+}
+
+function checkOsLifecycle() {
+  const release = osLifecycleData?.releases?.find(
+    (item) => item.name === osSupportRelease.value,
+  );
+  if (!release) {
+    osSupportStatus.textContent = "Choose a release from the loaded lifecycle data.";
+    return;
+  }
+  const supportLabel = osLifecycleData.labels?.eol || "support";
+  let status;
+  if (release.isEol === true) {
+    status = `${release.label || release.name}: the lifecycle data marks ${supportLabel.toLowerCase()} as ended${release.eolFrom ? ` on ${release.eolFrom}` : ""}.`;
+  } else if (release.isMaintained === true) {
+    status = `${release.label || release.name}: the lifecycle data currently marks this release as maintained.`;
+  } else if (release.eolFrom) {
+    status = `${release.label || release.name}: lifecycle data lists ${supportLabel.toLowerCase()} ending on ${release.eolFrom}.`;
+  } else {
+    status = `${release.label || release.name}: support status is not clear in the lifecycle data.`;
+  }
+  const latest = release.latest;
+  if (latest?.name) {
+    status += ` Latest listed update: ${latest.name}${latest.date ? ` (${latest.date})` : ""}.`;
+  }
+  osSupportStatus.textContent =
+    `${status} Confirm the result with your OS vendor; device-model support and editions may differ.`;
+}
+
+async function scanAppCache() {
+  scanAppCacheButton.disabled = true;
+  clearAppCacheButton.disabled = true;
+  storageCleanerStatus.textContent = "Checking DeviceGlance-owned cache…";
+  try {
+    if (typeof window.DeviceGlanceNative?.request === "function") {
+      const result = await requestNative("getAppCacheUsage");
+      storageCleanerStatus.textContent = result.sizeKnown === false
+        ? "DeviceGlance cache size is not fully reported by iOS. The cleanup can still remove app-owned temporary files and WebKit disk/memory cache; saved snapshots and personal files are excluded."
+        : `DeviceGlance temporary cache: ${formatBytes(result.bytes)}. Saved snapshots and personal files are outside this cleanup.`;
+      clearAppCacheButton.disabled = result.canClear !== true;
+      return;
+    }
+
+    if (!("caches" in window)) {
+      storageCleanerStatus.textContent =
+        "This browser does not expose a removable DeviceGlance offline cache.";
+      return;
+    }
+
+    eligibleBrowserCaches = (await caches.keys()).filter((name) =>
+      name.startsWith("deviceglance-shell-"),
+    );
+    const estimate = await navigator.storage?.estimate?.();
+    const siteUsage = Number.isFinite(estimate?.usage)
+      ? ` Browser-reported site storage is about ${formatBytes(estimate.usage)}; the browser does not expose exact per-cache size.`
+      : "";
+    storageCleanerStatus.textContent = eligibleBrowserCaches.length
+      ? `Found ${eligibleBrowserCaches.length} DeviceGlance offline cache(s).${siteUsage} Clear removes only those app-shell caches.`
+      : `No DeviceGlance offline cache was found.${siteUsage}`;
+    clearAppCacheButton.disabled = eligibleBrowserCaches.length === 0;
+  } catch (error) {
+    console.error("DeviceGlance cache scan failed:", error);
+    storageCleanerStatus.textContent =
+      `Could not check the app cache: ${error.message || "unknown error"}`;
+  } finally {
+    scanAppCacheButton.disabled = false;
+  }
+}
+
+async function clearAppCache() {
+  const confirmed = window.confirm(
+    "Clear only DeviceGlance temporary cache? This may remove offline app files until they are cached again. Saved snapshots, personal files, and other apps' data will not be deleted.",
+  );
+  if (!confirmed) return;
+
+  scanAppCacheButton.disabled = true;
+  clearAppCacheButton.disabled = true;
+  storageCleanerStatus.textContent = "Clearing DeviceGlance temporary cache…";
+  try {
+    let removedBytes = 0;
+    if (typeof window.DeviceGlanceNative?.request === "function") {
+      const result = await requestNative("clearAppCache");
+      removedBytes = result.removedBytes;
+    } else {
+      for (const name of eligibleBrowserCaches) {
+        if (name.startsWith("deviceglance-shell-")) {
+          await caches.delete(name);
+        }
+      }
+      eligibleBrowserCaches = [];
+    }
+    storageCleanerStatus.textContent =
+      `DeviceGlance cache cleared${Number.isFinite(removedBytes) ? ` (about ${formatBytes(removedBytes)} removed)` : ""}. Reload to rebuild the offline app shell.`;
+  } catch (error) {
+    console.error("DeviceGlance cache cleanup failed:", error);
+    storageCleanerStatus.textContent =
+      `Could not clear the app cache: ${error.message || "unknown error"}`;
+    clearAppCacheButton.disabled = false;
+  } finally {
+    scanAppCacheButton.disabled = false;
+  }
 }
 
 function bytesFromText(value) {
@@ -988,6 +1301,17 @@ async function refreshReport() {
 }
 
 function exportReport() {
+  const report = collectReport();
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `deviceglance-report-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function collectReport() {
   const values = {};
   for (const panel of document.querySelectorAll(".details-panel")) {
     for (const row of panel.querySelectorAll(".detail-list > div")) {
@@ -1008,13 +1332,89 @@ function exportReport() {
       scope: document.querySelector("#health-scope").textContent,
     },
   };
-  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `deviceglance-report-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return report;
+}
+
+async function saveCurrentSnapshot() {
+  saveSnapshotButton.disabled = true;
+  snapshotStatus.textContent = "Saving this report to the local SQLite database…";
+  try {
+    const result = await requestNative("saveSnapshot", { report: collectReport() });
+    snapshotStatus.textContent =
+      `Snapshot saved on this device (${result.deviceModel}, ${result.savedAt}).`;
+  } catch (error) {
+    console.error("Could not save snapshot:", error);
+    snapshotStatus.textContent = `Snapshot was not saved: ${error.message || "unknown error"}`;
+  } finally {
+    saveSnapshotButton.disabled = false;
+  }
+}
+
+function renderSnapshotList(snapshots) {
+  snapshotList.replaceChildren();
+  for (const snapshot of snapshots) {
+    const item = document.createElement("li");
+    const openButton = document.createElement("button");
+    openButton.className = "snapshot-open";
+    openButton.type = "button";
+    openButton.textContent = `${snapshot.deviceModel} · ${snapshot.savedAt}`;
+    openButton.addEventListener("click", () => loadSnapshot(snapshot.id));
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "snapshot-delete";
+    deleteButton.type = "button";
+    deleteButton.textContent = "Delete";
+    deleteButton.setAttribute("aria-label", `Delete snapshot from ${snapshot.savedAt}`);
+    deleteButton.addEventListener("click", () => deleteSnapshot(snapshot.id));
+    item.append(openButton, deleteButton);
+    snapshotList.append(item);
+  }
+  if (snapshots.length === 0) {
+    const empty = document.createElement("li");
+    empty.textContent = "No saved snapshots.";
+    snapshotList.append(empty);
+  }
+}
+
+async function refreshSnapshotList() {
+  refreshSnapshotsButton.disabled = true;
+  snapshotStatus.textContent = "Loading saved snapshots…";
+  try {
+    const result = await requestNative("listSnapshots");
+    renderSnapshotList(result.snapshots);
+    snapshotStatus.textContent = `${result.snapshots.length} snapshot(s) stored locally.`;
+  } catch (error) {
+    console.error("Could not list snapshots:", error);
+    snapshotStatus.textContent = `Could not load snapshots: ${error.message || "unknown error"}`;
+  } finally {
+    refreshSnapshotsButton.disabled = false;
+  }
+}
+
+async function loadSnapshot(id) {
+  snapshotStatus.textContent = "Loading selected snapshot…";
+  try {
+    const result = await requestNative("loadSnapshot", { id });
+    snapshotDetail.textContent = JSON.stringify(result.report, null, 2);
+    snapshotDetail.hidden = false;
+    snapshotStatus.textContent = `Showing snapshot ${result.id}.`;
+  } catch (error) {
+    console.error("Could not load snapshot:", error);
+    snapshotStatus.textContent = `Could not open snapshot: ${error.message || "unknown error"}`;
+  }
+}
+
+async function deleteSnapshot(id) {
+  if (!window.confirm("Permanently delete this saved snapshot from this device?")) return;
+  snapshotStatus.textContent = "Deleting selected snapshot…";
+  try {
+    await requestNative("deleteSnapshot", { id });
+    snapshotDetail.hidden = true;
+    snapshotDetail.textContent = "";
+    await refreshSnapshotList();
+  } catch (error) {
+    console.error("Could not delete snapshot:", error);
+    snapshotStatus.textContent = `Could not delete snapshot: ${error.message || "unknown error"}`;
+  }
 }
 
 document.querySelector("#guide-close").addEventListener("click", () => {
@@ -1029,6 +1429,28 @@ specModelInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") lookupManufacturerSpecs();
 });
 document.querySelector("#export-button").addEventListener("click", exportReport);
+saveSnapshotButton.addEventListener("click", saveCurrentSnapshot);
+showSnapshotsButton.addEventListener("click", () => {
+  snapshotManager.hidden = !snapshotManager.hidden;
+  if (!snapshotManager.hidden) refreshSnapshotList();
+});
+refreshSnapshotsButton.addEventListener("click", refreshSnapshotList);
+scanAppCacheButton.addEventListener("click", scanAppCache);
+clearAppCacheButton.addEventListener("click", clearAppCache);
+osSupportProduct.addEventListener("change", () => {
+  osLifecycleData = null;
+  osSupportRelease.replaceChildren(new Option("Load version list first", ""));
+  osSupportRelease.disabled = true;
+  checkOsSupportButton.disabled = true;
+  setOsSupportProduct(osSupportProduct.value);
+  osSupportStatus.textContent =
+    "No network request is made until you select Load lifecycle data online.";
+});
+osSupportRelease.addEventListener("change", () => {
+  checkOsSupportButton.disabled = !osSupportRelease.value;
+});
+loadOsLifecycleButton.addEventListener("click", loadOsLifecycle);
+checkOsSupportButton.addEventListener("click", checkOsLifecycle);
 feedbackForm.addEventListener("submit", openFeedbackDraft);
 modemHelpForm.addEventListener("submit", showModemTroubleshooting);
 window.addEventListener("resize", showDisplayAndHardware);
@@ -1036,6 +1458,7 @@ window.addEventListener("hashchange", openLegalDisclosureFromHash);
 setInterval(updateSessionDuration, 1000);
 
 openLegalDisclosureFromHash();
+initializeOsSupport();
 refreshReport();
 setAppInstallLink();
 setupInstallButton();

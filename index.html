@@ -13,7 +13,7 @@
     <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="./icons/icon-180.png">
     <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js?v=19" defer></script>
+    <script src="./app.js?v=22" defer></script>
   </head>
   <body>
     <div class="page-shell">
@@ -98,7 +98,23 @@
           <div class="toolbar-actions">
             <button class="secondary-button" id="refresh-button" type="button">Refresh</button>
             <button class="secondary-button" id="export-button" type="button">Export report</button>
+            <button class="secondary-button" id="save-snapshot-button" type="button" hidden>Save snapshot</button>
+            <button class="secondary-button" id="show-snapshots-button" type="button" hidden>Saved snapshots</button>
           </div>
+        </section>
+
+        <section class="snapshot-manager" id="snapshot-manager" aria-labelledby="snapshot-manager-title" hidden>
+          <div class="snapshot-manager-heading">
+            <div>
+              <span class="section-kicker">LOCAL SQLITE</span>
+              <h2 id="snapshot-manager-title">Saved snapshots</h2>
+            </div>
+            <button class="secondary-button" id="refresh-snapshots-button" type="button">Refresh list</button>
+          </div>
+          <p class="panel-note">Snapshots stay in this app’s private local database and may include private network details. Save only when needed; review or delete entries here.</p>
+          <p class="snapshot-status" id="snapshot-status" role="status" aria-live="polite"></p>
+          <ul class="snapshot-list" id="snapshot-list"></ul>
+          <pre class="snapshot-detail" id="snapshot-detail" hidden></pre>
         </section>
 
         <section class="stats-grid" aria-label="Key device information">
@@ -141,8 +157,48 @@
           </div>
         </section>
 
+        <section class="health-card os-support-card" id="os-support" aria-labelledby="os-support-title">
+          <div class="health-heading">
+            <div>
+              <span class="section-kicker">UPDATE &amp; LIFECYCLE</span>
+              <h2 id="os-support-title">OS updates &amp; end of support</h2>
+            </div>
+          </div>
+          <p class="os-support-current" id="os-support-current">Checking reported operating system…</p>
+          <div class="os-support-controls">
+            <label for="os-support-product">
+              Operating system family
+              <select id="os-support-product">
+                <option value="android">Android</option>
+                <option value="ios">iOS / iPadOS</option>
+                <option value="macos">macOS</option>
+                <option value="windows">Windows</option>
+                <option value="ubuntu">Ubuntu Linux</option>
+                <option value="debian">Debian Linux</option>
+                <option value="fedora">Fedora Linux</option>
+              </select>
+            </label>
+            <button class="secondary-button" id="load-os-lifecycle-button" type="button">Load lifecycle data online</button>
+            <label for="os-support-release">
+              Installed OS release
+              <select id="os-support-release" disabled>
+                <option value="">Load version list first</option>
+              </select>
+            </label>
+            <button class="secondary-button" id="check-os-support-button" type="button" disabled>Check support status</button>
+          </div>
+          <p class="os-support-status" id="os-support-status" role="status" aria-live="polite">No network request is made until you select Load lifecycle data online.</p>
+          <div class="os-support-links">
+            <a id="os-update-link" href="https://support.google.com/android/answer/7680439?hl=en" target="_blank" rel="noopener noreferrer">Open official update instructions</a>
+            <a id="device-lifecycle-link" href="https://support.google.com/android/" target="_blank" rel="noopener noreferrer">Check device-model support</a>
+            <a id="os-lifecycle-source-link" href="https://endoflife.date/" target="_blank" rel="noopener noreferrer">Lifecycle data source</a>
+          </div>
+          <p class="panel-note">The optional lookup contacts endoflife.date and sends only the selected OS family. It does not send your device model or installed version. Select the exact release yourself; browser apps may not expose it automatically. Lifecycle data is community-maintained and can miss edition, carrier, region, extended-support, or device-specific details; confirm with the manufacturer. Device model discontinuation is separate from OS-release support. If you choose the model-search link, it sends the reported model name to Google only when you click it. DeviceGlance never installs updates.</p>
+        </section>
+
         <nav class="section-tabs" aria-label="Device information sections">
           <a href="#health-check">Health &amp; fixes</a>
+          <a href="#os-support">OS support</a>
           <a href="#hardware">Hardware</a>
           <a href="#system">System</a>
           <a href="#performance">Performance</a>
@@ -306,12 +362,23 @@
             <dl class="detail-list">
               <div><dt>Battery level</dt><dd id="battery-value">Checking…</dd></div>
               <div><dt>Battery status</dt><dd id="battery-detail">May be restricted</dd></div>
+              <div><dt>Battery wear diagnostic</dt><dd id="battery-wear-value">Not exposed by browser</dd></div>
               <div><dt>App storage used</dt><dd id="storage-used-value">Checking…</dd></div>
               <div><dt>App storage quota</dt><dd id="storage-quota-value">Checking…</dd></div>
               <div><dt>System storage</dt><dd id="system-storage-value">Not exposed by browser</dd></div>
               <div><dt>Offline app shell</dt><dd id="offline-value">Checking…</dd></div>
             </dl>
             <p class="panel-note">Storage figures are for this website’s browser storage, not your whole disk.</p>
+            <section class="storage-cleaner" aria-labelledby="storage-cleaner-title">
+              <span class="section-kicker">SAFE CLEANUP</span>
+              <h3 id="storage-cleaner-title">Storage cleaner</h3>
+              <p class="panel-note">Review DeviceGlance’s app-owned cache before clearing it. This does not remove personal files, saved snapshots, or other apps’ data. Browser cleanup removes only this app’s offline shell; native cleanup is limited to DeviceGlance’s temporary cache.</p>
+              <div class="storage-cleaner-actions">
+                <button class="secondary-button" id="scan-app-cache-button" type="button">Check app cache</button>
+                <button class="secondary-button" id="clear-app-cache-button" type="button" disabled>Clear app cache…</button>
+              </div>
+              <p class="storage-cleaner-status" id="storage-cleaner-status" role="status" aria-live="polite">Nothing will be removed unless you choose Clear app cache.</p>
+            </section>
           </details>
         </div>
 
@@ -395,10 +462,12 @@
             <p>The website’s optional DNS check contacts <code>example.com</code> to test name resolution and HTTPS connectivity; the Android app resolves the hostname directly. The website does not run this check until you select <strong>Test DNS</strong>. Optional model and troubleshooting searches open Google only after you select a search link; the search may include the model name and warning labels, but not live readings.</p>
             <h2>Exports and feedback</h2>
             <p>Exported JSON reports are saved by your device and may contain identifying or private network details. Review a report before sharing it. Feedback opens an email draft addressed to neelninja777@gmail.com; it is sent only if you choose to send it. DeviceGlance does not receive or store the draft; if you send it, your email provider and recipient process it under their own policies.</p>
+            <h2>OS lifecycle lookup</h2>
+            <p>The OS lifecycle lookup is optional and runs only when you request it. It contacts endoflife.date with the OS family you selected; DeviceGlance does not send your device model or installed version to that service. The returned data is community-maintained, may be incomplete, and should be confirmed with the OS or device manufacturer. If available, the optional model-support search opens Google and includes the reported model name only after you select it; it does not include your diagnostic report.</p>
             <h2>Hosting and retention</h2>
             <p>When you use a hosted version, its hosting provider and network services may process standard connection metadata, such as your IP address, request time, and requested page, under their own policies. DeviceGlance does not control that processing. Clear browser site data to remove the cached web app; delete exported files or sent email using your device or email provider.</p>
             <h2>Your choices</h2>
-            <p>You can decline optional Wi-Fi tests, avoid exporting or sending reports, and close the app at any time. DeviceGlance does not request camera, microphone, contacts, or location access.</p>
+            <p>You can decline optional Wi-Fi tests, avoid exporting or sending reports, clear only DeviceGlance-owned temporary cache, and close the app at any time. Cache cleanup does not delete saved snapshots or personal files. DeviceGlance does not request camera, microphone, contacts, or location access.</p>
           </div>
         </details>
       </section>

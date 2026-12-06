@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
 import android.os.SystemClock;
+import android.database.sqlite.SQLiteException;
 import android.view.Display;
 import android.hardware.display.DisplayManager;
 import android.view.ViewGroup;
@@ -34,14 +35,26 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.URL;
 import java.net.UnknownHostException;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private WebView webView;
+    private DeviceGlanceBridge nativeBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,10 +70,8 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setBlockNetworkLoads(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        webView.addJavascriptInterface(
-            new DeviceGlanceBridge(this, webView),
-            "DeviceGlanceNative"
-        );
+        nativeBridge = new DeviceGlanceBridge(this, webView);
+        webView.addJavascriptInterface(nativeBridge, "DeviceGlanceNative");
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -99,15 +110,239 @@ public final class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (nativeBridge != null) {
+            nativeBridge.close();
+        }
+        super.onDestroy();
+    }
+
     private static final class DeviceGlanceBridge {
         private static final int INVALID_WIFI_RSSI = -127;
 
         private final Activity activity;
         private final WebView webView;
+        private final ExecutorService requestExecutor =
+            Executors.newSingleThreadExecutor();
 
         private DeviceGlanceBridge(Activity activity, WebView webView) {
             this.activity = activity;
             this.webView = webView;
+        }
+
+        @JavascriptInterface
+        public void requestAsync(String requestId, String action, String payload) {
+            requestExecutor.execute(() -> {
+                String result = request(action, payload);
+                String script = "window.__deviceGlanceNativeResponse("
+                    + JSONObject.quote(requestId)
+                    + ", "
+                    + result
+                    + ")";
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        webView.evaluateJavascript(script, null);
+                    }
+                });
+            });
+        }
+
+        private void close() {
+            requestExecutor.shutdownNow();
+        }
+
+        @JavascriptInterface
+        public String request(String action, String payload) {
+            try {
+                JSONObject arguments = new JSONObject(payload == null ? "{}" : payload);
+                if ("loadOsLifecycle".equals(action)) {
+                    return loadOsLifecycle(arguments).toString();
+                }
+                if ("saveSnapshot".equals(action)
+                    || "listSnapshots".equals(action)
+                    || "loadSnapshot".equals(action)
+                    || "deleteSnapshot".equals(action)) {
+                    return MobileSnapshotStore.execute(activity, action, arguments).toString();
+                }
+                if ("getAppCacheUsage".equals(action)) {
+                    long bytes = appCacheUsage();
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("bytes", bytes)
+                        .put("sizeKnown", true)
+                        .put("canClear", bytes > 0)
+                        .toString();
+                }
+                if ("clearAppCache".equals(action)) {
+                    long removedBytes = clearAppCache();
+                    activity.runOnUiThread(() -> webView.clearCache(true));
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("removedBytes", removedBytes)
+                        .toString();
+                }
+                return new JSONObject()
+                    .put("ok", false)
+                    .put("error", "Unsupported native storage action.")
+                    .toString();
+            } catch (IOException | org.json.JSONException | SQLiteException exception) {
+                try {
+                    return new JSONObject()
+                        .put("ok", false)
+                        .put(
+                            "error",
+                            ("loadOsLifecycle".equals(action)
+                                ? "Lifecycle lookup failed: "
+                                : "Native storage operation failed: ")
+                                + exception.getMessage()
+                        )
+                        .toString();
+                } catch (org.json.JSONException serializationException) {
+                    throw new IllegalStateException(
+                        "Could not report the native storage error.",
+                        serializationException
+                    );
+                }
+            }
+        }
+
+        private static JSONObject loadOsLifecycle(JSONObject arguments)
+            throws IOException, org.json.JSONException {
+            String product = arguments.optString("product", "");
+            Set<String> products = new HashSet<>(Arrays.asList(
+                "android", "ios", "macos", "windows", "ubuntu", "debian", "fedora"
+            ));
+            if (!products.contains(product)) {
+                return new JSONObject()
+                    .put("ok", false)
+                    .put("error", "Unsupported operating-system family.");
+            }
+
+            HttpsURLConnection connection = (HttpsURLConnection) new URL(
+                "https://endoflife.date/api/v1/products/" + product
+            ).openConnection();
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "DeviceGlance/1.0");
+            try {
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300
+                    || !"endoflife.date".equalsIgnoreCase(connection.getURL().getHost())) {
+                    throw new IOException("Lifecycle service returned HTTP " + status + ".");
+                }
+                byte[] response = readBounded(connection.getInputStream(), 500_000);
+                JSONObject body = new JSONObject(
+                    new String(response, java.nio.charset.StandardCharsets.UTF_8)
+                );
+                JSONObject result = body.optJSONObject("result");
+                if (result == null || result.optJSONArray("releases") == null) {
+                    throw new IOException("Lifecycle service returned an unsupported response.");
+                }
+                return new JSONObject().put("ok", true).put("result", result);
+            } finally {
+                connection.disconnect();
+            }
+        }
+
+        private static byte[] readBounded(InputStream input, int maximumBytes)
+            throws IOException {
+            try (InputStream stream = input;
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int total = 0;
+                int count;
+                while ((count = stream.read(buffer)) != -1) {
+                    total += count;
+                    if (total > maximumBytes) {
+                        throw new IOException("Lifecycle response exceeded the size limit.");
+                    }
+                    output.write(buffer, 0, count);
+                }
+                return output.toByteArray();
+            }
+        }
+
+        private long appCacheUsage() throws IOException {
+            File root = activity.getCacheDir().getCanonicalFile();
+            return directoryBytes(root, root, new HashSet<>());
+        }
+
+        private long clearAppCache() throws IOException {
+            File root = activity.getCacheDir().getCanonicalFile();
+            return clearDirectoryContents(root, root, new HashSet<>());
+        }
+
+        private static long directoryBytes(
+            File directory,
+            File root,
+            Set<String> visited
+        ) throws IOException {
+            File canonical = directory.getCanonicalFile();
+            if (!isSafeCachePath(canonical, root) || !visited.add(canonical.getPath())) {
+                return 0;
+            }
+            File[] children = directory.listFiles();
+            if (children == null) {
+                throw new IOException("Could not read the app cache directory.");
+            }
+            long total = 0;
+            for (File child : children) {
+                File childCanonical = child.getCanonicalFile();
+                if (!isSafeCachePath(childCanonical, root)
+                    || !childCanonical.equals(child.getAbsoluteFile())) {
+                    continue;
+                }
+                total += child.isDirectory()
+                    ? directoryBytes(child, root, visited)
+                    : child.length();
+            }
+            return total;
+        }
+
+        private static long clearDirectoryContents(
+            File directory,
+            File root,
+            Set<String> visited
+        ) throws IOException {
+            File canonical = directory.getCanonicalFile();
+            if (!isSafeCachePath(canonical, root) || !visited.add(canonical.getPath())) {
+                return 0;
+            }
+            File[] children = directory.listFiles();
+            if (children == null) {
+                throw new IOException("Could not read the app cache directory.");
+            }
+            long removed = 0;
+            for (File child : children) {
+                File childCanonical = child.getCanonicalFile();
+                if (!isSafeCachePath(childCanonical, root)
+                    || !childCanonical.equals(child.getAbsoluteFile())) {
+                    continue;
+                }
+                if (child.isDirectory()) {
+                    removed += clearDirectoryContents(child, root, visited);
+                    if (!child.delete()) {
+                        throw new IOException("Could not remove a temporary cache folder.");
+                    }
+                } else {
+                    long size = child.length();
+                    if (!child.delete()) {
+                        throw new IOException("Could not remove a temporary cache file.");
+                    }
+                    removed += size;
+                }
+            }
+            return removed;
+        }
+
+        private static boolean isSafeCachePath(File path, File root) throws IOException {
+            String rootPath = root.getCanonicalPath();
+            String pathValue = path.getCanonicalPath();
+            return pathValue.equals(rootPath)
+                || pathValue.startsWith(rootPath + File.separator);
         }
 
         @JavascriptInterface
@@ -211,6 +446,11 @@ public final class MainActivity extends Activity {
             return level >= 0 && scale > 0
                 ? Integer.toString(Math.round(level * 100f / scale))
                 : "";
+        }
+
+        @JavascriptInterface
+        public String getBatteryWear() {
+            return "Battery wear and cycle count are not exposed by Android's public app APIs.";
         }
 
         @JavascriptInterface
